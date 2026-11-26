@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useMemo, useState, useTransition, type FormEvent } from 'react';
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveFormula } from '@/features/admin/actions';
@@ -26,6 +26,8 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
   const [query, setQuery] = useState('');
   const [multiplierDraft, setMultiplierDraft] = useState(String(formula.multiplier));
   const [adderDraft, setAdderDraft] = useState(String(formula.adder));
+  const [editingFormula, setEditingFormula] = useState(false);
+  const [formulaMessage, setFormulaMessage] = useState('');
   const [pending, start] = useTransition();
   const dirty = Object.keys(d).length > 0;
 
@@ -45,13 +47,13 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
   const val = (r: LedgerRow, p: P) => d[r.accountId]?.vals[p.id] ?? r.items[p.id]?.value ?? 0;
   const baldeProduct = products.find((p) => p.code === 'balde');
   const otherProducts = products.filter((p) => p.code !== 'balde');
-  const charges = (r: LedgerRow) => Math.round(products.reduce((sum, p) => {
+  const rowCharges = useMemo(() => new Map(rows.map((r) => [r.accountId, Math.round(products.reduce((sum, p) => {
     const v = val(r, p);
     const price = r.items[p.id]?.price ?? Number(p.current_price);
     return sum + (p.pricing_mode === 'manual_amount' ? lineAmount({ mode: 'manual_amount', amount: v }) : lineAmount({ mode: 'unit_price', quantity: v, unitPrice: price ?? 0 }));
-  }, 0) * 100) / 100;
+  }, 0) * 100) / 100])), [rows, products, d]);
   const visibleRows = rows.filter((r) => r.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const totalSales = rows.reduce((sum, r) => sum + charges(r), 0);
+  const totalSales = rows.reduce((sum, r) => sum + (rowCharges.get(r.accountId) ?? 0), 0);
   const totalPayments = rows.reduce((sum, r) => sum + r.paid + (d[r.accountId]?.payment ?? 0), 0);
   const totalPrevious = rows.reduce((sum, r) => sum + r.opening, 0);
   const totalBalde = baldeProduct ? rows.reduce((sum, r) => sum + val(r, baldeProduct), 0) : 0;
@@ -66,7 +68,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
     const x = d[r.accountId];
     return sum + computeAccount({
       previousBalance: r.opening,
-      charges: charges(r),
+      charges: rowCharges.get(r.accountId) ?? 0,
       payment: r.paid + (x?.payment ?? 0),
       markedAsChange: x?.mark ?? false,
     }).newBalance;
@@ -86,6 +88,28 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
     } catch (error) {
       setMsg(error instanceof Error ? error.message : 'Invalid Balde adjustment');
     }
+  };
+
+  const submitFormula = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    setFormulaMessage('Saving formula…');
+    start(async () => {
+      try {
+        await saveFormula(formData);
+        setEditingFormula(false);
+        setFormulaMessage('Formula saved');
+      } catch (error) {
+        setFormulaMessage(error instanceof Error ? error.message : 'Could not save formula');
+      }
+    });
+  };
+
+  const cancelFormulaEdit = () => {
+    setMultiplierDraft(String(formula.multiplier));
+    setAdderDraft(String(formula.adder));
+    setFormulaMessage('');
+    setEditingFormula(false);
   };
 
   const save = (r: LedgerRow) => {
@@ -164,7 +188,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
           </tr></thead>
           <tbody>{visibleRows.map((r) => {
             const x = d[r.accountId];
-            const c = charges(r);
+            const c = rowCharges.get(r.accountId) ?? 0;
             const a = computeAccount({ previousBalance: r.opening, charges: c, payment: r.paid + (x?.payment ?? 0), markedAsChange: x?.mark ?? false });
             const paymentOverage = Math.max(a.potentialOverpayment - Math.max(r.paid - a.overallBalance, 0), 0);
             const balde = baldeProduct ? val(r, baldeProduct) : 0;
@@ -217,8 +241,8 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
             <div className="soya-formula">
               <span>Total Balde: <strong>{quantity(totalBalde)}</strong></span>
               <span className="formula-separator">|</span>
-              {canEditFormula ? (
-                <form action={saveFormula} className="soya-formula-editor">
+              {canEditFormula && editingFormula ? (
+                <form onSubmit={submitFormula} className="soya-formula-editor">
                   <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> ×</span>
                   <input className="inp formula-input" type="number" min={0} step="any" required name="multiplier"
                     aria-label="Soya bean multiplier" value={multiplierDraft}
@@ -229,10 +253,19 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
                     onChange={(e) => setAdderDraft(e.target.value)} />
                   <span>=</span>
                   <strong className="formula-result">{soyaBeans === null ? '—' : quantity(soyaBeans)}</strong>
-                  <button className="btn" type="submit" disabled={!formulaDirty || !formulaPreviewValid}>Save formula</button>
+                  <button className="btn" type="submit" disabled={!formulaDirty || !formulaPreviewValid || pending}>
+                    {pending ? 'Saving…' : 'Save formula'}
+                  </button>
+                  <button className="btn sec" type="button" disabled={pending} onClick={cancelFormulaEdit}>Cancel</button>
+                  {formulaMessage && <span role="status">{formulaMessage}</span>}
                 </form>
               ) : (
-                <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} = <strong className="formula-result">{quantity(formula.multiplier * totalBalde + formula.adder)}</strong></span>
+                <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} = <strong className="formula-result">{quantity(formula.multiplier * totalBalde + formula.adder)}</strong>
+                  {canEditFormula && <button className="btn sec formula-edit-button" type="button" aria-label="Edit Soya bean formula" title="Edit Soya bean formula" disabled={pending} onClick={() => { setFormulaMessage(''); setEditingFormula(true); }}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L6 12l-3 1 1-3 7.5-7.5Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /><path d="m10.5 3.5 2 2" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
+                  </button>}
+                  {formulaMessage && <span className="formula-message" role="status">{formulaMessage}</span>}
+                </span>
               )}
             </div>
           </td></tr></tfoot>

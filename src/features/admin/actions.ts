@@ -53,7 +53,7 @@ export async function savePrices(fd: FormData) {
 }
 
 export async function saveFormula(fd: FormData) {
-  const { sb, user } = await requireUser('admin');
+  const { sb, user } = await requireUser('owner');
   const value = { multiplier: formulaNumber(fd, 'multiplier'), adder: formulaNumber(fd, 'adder') };
   const { error } = await sb.from('app_settings').upsert({
     key: 'soya_bean_formula', value_json: value, updated_by: user.id, updated_at: new Date().toISOString(),
