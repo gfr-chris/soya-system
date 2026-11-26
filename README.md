@@ -5,9 +5,13 @@ local drafts until **Save** is selected.
 
 ## Database migrations
 
-Apply the files in `supabase/migrations` to the target Supabase project in order. In particular, apply
-`0003_atomic_ledger_save.sql` before deploying this version: the ledger uses its database function to atomically save
-ledger values, payments, and the audit event. The migration does not alter or remove existing records.
+Apply the files in `supabase/migrations` to the target Supabase project in order. The ledger save function is in
+`0003_atomic_ledger_save.sql`; period snapshot restore is in `0004_restore_period_snapshot.sql`; complete backup restore
+is in `0005_restore_full_backup.sql`. The new restore migrations add functions and do not alter or remove existing
+records. A backup restore intentionally replaces business data, so use only after validating the preview and confirmation.
+
+Full backup version 2 includes profile/role metadata but no Auth credentials. Restore is Owner-only and requires the
+backup's profile IDs to exist in the same Supabase Auth project.
 
 ## Local checks
 

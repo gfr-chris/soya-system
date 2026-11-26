@@ -62,3 +62,18 @@ export async function closePeriod(fd: FormData) {
   revalidatePath('/', 'layout');
   redirect('/periods');
 }
+
+export async function restorePeriodSnapshot(fd: FormData) {
+  const { sb } = await requireUser('admin');
+  const snapshotId = String(fd.get('snapshotId') ?? '');
+  const label = String(fd.get('label') ?? '').trim();
+  if (fd.get('confirm') !== 'on') throw new Error('Confirm the period restore before continuing');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(snapshotId)) {
+    throw new Error('Invalid period snapshot');
+  }
+  if (!label || label.length > 120) throw new RangeError('Restored period label must be between 1 and 120 characters');
+  const { error } = await sb.rpc('restore_period_snapshot', { p_snapshot_id: snapshotId, p_new_label: label });
+  if (error) throw new Error(error.message);
+  revalidatePath('/', 'layout');
+  redirect('/periods');
+}
