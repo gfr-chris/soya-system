@@ -1,14 +1,18 @@
 export type LedgerRow = { accountId: string; name: string; opening: number; paid: number; items: Record<string, { value: number; price: number | null }> };
 
 export async function loadLedger(sb: any) {
-  const { data: period } = await sb.from('periods').select('*').eq('status', 'open').maybeSingle();
-  if (!period) return { period: null, products: [] as any[], rows: [] as LedgerRow[] };
-  const [{ data: products }, { data: accounts }] = await Promise.all([
+  const { data: periodId, error: ensureError } = await sb.rpc('ensure_open_period');
+  if (ensureError) throw new Error(ensureError.message);
+  const [{ data: period, error: periodError }, { data: products, error: productsError }, { data: accounts, error: accountsError }] = await Promise.all([
+    sb.from('periods').select('*').eq('id', periodId).single(),
     sb.from('products').select('*').eq('active', true).order('sort_order'),
     sb.from('customer_period_accounts')
       .select('id,opening_balance,customers(display_name,status),ledger_items(product_id,quantity,manual_amount,unit_price_snapshot),payments(amount_received)')
-      .eq('period_id', period.id),
+      .eq('period_id', periodId),
   ]);
+  if (periodError) throw new Error(periodError.message);
+  if (productsError) throw new Error(productsError.message);
+  if (accountsError) throw new Error(accountsError.message);
   const rows: LedgerRow[] = (accounts ?? [])
     .filter((a: any) => a.customers?.status === 'active')
     .map((a: any) => ({
