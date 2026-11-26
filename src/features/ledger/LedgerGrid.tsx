@@ -1,15 +1,21 @@
 'use client';
 import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { computeAccount, lineAmount } from '@/lib/domain/ledger';
+import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveEntry } from './actions';
 import type { LedgerRow } from './data';
 
 type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 'manual_amount'; current_price: number | null };
 type D = { vals: Record<string, number>; payment: number; mark: boolean };
+type Formula = { multiplier: number; adder: number };
+const labels: Record<string, string> = {
+  cup_3oz: '3oz', cup_5oz: '5oz', cup_6oz: '6oz', cup_7oz: '7oz', cup_8oz: '8oz',
+  cup_10oz: '10oz', sago: 'Sago', sugar: 'Sugar', bottle: 'Bottle',
+  bottle_soya: 'Bot. w/Soya', tabo: 'Tabo',
+};
 
-export default function LedgerGrid({ products, rows }: { products: P[]; rows: LedgerRow[] }) {
+export default function LedgerGrid({ products, rows, formula }: { products: P[]; rows: LedgerRow[]; formula: Formula }) {
   const [d, setD] = useState<Record<string, D>>({});
   const [msg, setMsg] = useState('');
   const [query, setQuery] = useState('');
@@ -26,6 +32,8 @@ export default function LedgerGrid({ products, rows }: { products: P[]; rows: Le
 
   const edit = (r: LedgerRow, f: (x: D) => D) => setD((s) => ({ ...s, [r.accountId]: f(s[r.accountId] ?? { vals: {}, payment: 0, mark: false }) }));
   const val = (r: LedgerRow, p: P) => d[r.accountId]?.vals[p.id] ?? r.items[p.id]?.value ?? 0;
+  const baldeProduct = products.find((p) => p.code === 'balde');
+  const otherProducts = products.filter((p) => p.code !== 'balde');
   const charges = (r: LedgerRow) => Math.round(products.reduce((sum, p) => {
     const v = val(r, p);
     const price = r.items[p.id]?.price ?? Number(p.current_price);
@@ -35,6 +43,8 @@ export default function LedgerGrid({ products, rows }: { products: P[]; rows: Le
   const totalSales = rows.reduce((sum, r) => sum + charges(r), 0);
   const totalPayments = rows.reduce((sum, r) => sum + r.paid + (d[r.accountId]?.payment ?? 0), 0);
   const totalPrevious = rows.reduce((sum, r) => sum + r.opening, 0);
+  const totalBalde = baldeProduct ? rows.reduce((sum, r) => sum + val(r, baldeProduct), 0) : 0;
+  const soyaBeans = totalBalde * formula.multiplier + formula.adder;
   const totalOutstanding = rows.reduce((sum, r) => {
     const x = d[r.accountId];
     return sum + computeAccount({
@@ -45,6 +55,21 @@ export default function LedgerGrid({ products, rows }: { products: P[]; rows: Le
     }).newBalance;
   }, 0);
   const money = (amount: number) => peso(Math.round(amount * 100) / 100);
+  const quantity = (amount: number) => amount.toLocaleString('en-PH', { maximumFractionDigits: 2 });
+  const inputValue = (amount: number) => amount || '';
+  const updateValue = (r: LedgerRow, p: P, raw: string) => {
+    const next = raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(next) || next < 0) return;
+    edit(r, (s) => ({ ...s, vals: { ...s.vals, [p.id]: next } }));
+  };
+  const stepBalde = (r: LedgerRow, delta: number) => {
+    if (!baldeProduct) return;
+    try {
+      updateValue(r, baldeProduct, String(adjustBalde(val(r, baldeProduct), delta)));
+    } catch (error) {
+      setMsg(error instanceof Error ? error.message : 'Invalid Balde adjustment');
+    }
+  };
 
   const save = (r: LedgerRow) => start(async () => {
     const x = d[r.accountId];
@@ -56,56 +81,130 @@ export default function LedgerGrid({ products, rows }: { products: P[]; rows: Le
     router.refresh();
   });
 
+  const saveAll = () => start(async () => {
+    const entries = Object.entries(d);
+    const saved: string[] = [];
+    let failure = '';
+    for (const [accountId, draft] of entries) {
+      const row = rows.find((item) => item.accountId === accountId);
+      if (!row) {
+        failure = 'A customer entry is no longer in this period. Reload the ledger before saving.';
+        break;
+      }
+      const result = await saveEntry({ accountId, values: draft.vals, payment: draft.payment, markChange: draft.mark });
+      if (result.error) {
+        failure = `Could not save ${row.name}: ${result.error}`;
+        break;
+      }
+      saved.push(accountId);
+    }
+    if (saved.length) {
+      setD((current) => {
+        const next = { ...current };
+        saved.forEach((accountId) => delete next[accountId]);
+        return next;
+      });
+      router.refresh();
+    }
+    setMsg(failure || `Saved ${saved.length} ${saved.length === 1 ? 'entry' : 'entries'}`);
+  });
+
   return (
-    <div className="ledger-page">
-      <section className="stats-grid" aria-label="Period summary">
-        <div className="stat-card"><span>Entries</span><strong>{rows.length}</strong></div>
-        <div className="stat-card"><span>Current sales</span><strong>{money(totalSales)}</strong></div>
-        <div className="stat-card"><span>Payments</span><strong>{money(totalPayments)}</strong></div>
-        <div className="stat-card"><span>Outstanding</span><strong>{money(totalOutstanding)}</strong></div>
-        <div className="stat-card"><span>Previous balance</span><strong>{money(totalPrevious)}</strong></div>
-        <div className="stat-card"><span>Grand total</span><strong>{money(totalPrevious + totalSales)}</strong></div>
+    <div className="ledger-page ledger-reference">
+      <section className="ledger-stats" aria-label="Period summary">
+        <div><span>Entries</span><strong>{rows.length}</strong></div>
+        <div><span>Current sales</span><strong>{money(totalSales)}</strong></div>
+        <div><span>Payments</span><strong>{money(totalPayments)}</strong></div>
+        <div><span>Outstanding</span><strong>{money(totalOutstanding)}</strong></div>
+        <div><span>Prev. balance</span><strong>{money(totalPrevious)}</strong></div>
+        <div><span>Grand total</span><strong>{money(totalPrevious + totalSales)}</strong></div>
       </section>
       <div className="ledger-toolbar">
         <label className="search-field">
           <span className="sr-only">Filter customers</span>
           <input className="inp" type="search" placeholder="Filter by customer name…" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
-        <p className={`save-status${dirty ? ' is-dirty' : ''}`} role="status">
-          {dirty ? '● Unsaved changes' : '✓ All changes saved'} {msg && <span>{msg}</span>}
-        </p>
+        <div className="ledger-save-actions">
+          <p className={`save-status${dirty ? ' is-dirty' : ''}`} role="status">
+            {dirty ? '● Unsaved changes' : '✓ All changes saved'} {msg && <span>{msg}</span>}
+          </p>
+          <button type="button" className="btn" disabled={!dirty || pending} onClick={saveAll}>Save changes</button>
+        </div>
       </div>
-      <div className="table-scroll">
-        <table className="t">
+      <div className="table-scroll ledger-grid-wrap">
+        <table className="t ledger-table">
           <thead><tr>
-            <th>Customer</th>{products.map((p) => <th key={p.id}>{p.name}</th>)}
-            <th>Charges</th><th>Previous</th><th>Overall</th><th>Add payment</th><th>Overpayment</th><th>New balance</th><th />
+            <th className="name-col">Name</th>
+            <th className="balde-col">Balde</th>
+            <th className="price-col">Price</th>
+            {otherProducts.map((p) => <th className={`product-col product-${p.code}`} key={p.id}
+              title={p.code === 'sago' ? 'Enter a direct peso amount' : undefined}>{labels[p.code] ?? p.name}</th>)}
+            <th className="current-col">Total Bal</th>
+            <th className="previous-col">Prev Bal</th>
+            <th className="overall-col">Overall Bal</th>
+            <th className="payment-col">Payment</th>
+            <th className="change-col">Change</th>
+            <th className="new-balance-col">New Bal</th>
+            <th className="save-col"><span className="sr-only">Save</span></th>
           </tr></thead>
           <tbody>{visibleRows.map((r) => {
             const x = d[r.accountId];
             const c = charges(r);
             const a = computeAccount({ previousBalance: r.opening, charges: c, payment: r.paid + (x?.payment ?? 0), markedAsChange: x?.mark ?? false });
             const paymentOverage = Math.max(a.potentialOverpayment - Math.max(r.paid - a.overallBalance, 0), 0);
+            const balde = baldeProduct ? val(r, baldeProduct) : 0;
+            const baldePrice = baldeProduct
+              ? balde * (r.items[baldeProduct.id]?.price ?? Number(baldeProduct.current_price ?? 0))
+              : 0;
             return (
               <tr key={r.accountId}>
-                <td style={{ position: 'sticky', left: 0, background: '#0b1215' }}>{r.name}</td>
-                {products.map((p) => (
-                  <td key={p.id}><input className="inp" style={{ width: 80 }} type="number" min={0} inputMode="decimal"
-                    step={p.code === 'balde' ? 0.25 : p.pricing_mode === 'manual_amount' ? 0.01 : 1}
-                    aria-label={`${p.name} for ${r.name}`} value={val(r, p)}
-                    onChange={(e) => edit(r, (s) => ({ ...s, vals: { ...s.vals, [p.id]: Number(e.target.value) || 0 } }))} /></td>
+                <td className="name-cell">{r.name}</td>
+                <td className="balde-cell">
+                  {baldeProduct && <div className="balde-input-wrap">
+                    <input className="inp" type="number" min={0} step={0.25} inputMode="decimal"
+                      aria-label={`Balde quantity for ${r.name}`} value={inputValue(balde)} disabled={pending}
+                      onChange={(e) => updateValue(r, baldeProduct, e.target.value)} />
+                    <div className="balde-step-buttons">
+                      <button type="button" aria-label={`Subtract 0.25 Balde for ${r.name}`} disabled={pending || balde < 0.25} onClick={() => stepBalde(r, -0.25)}>−</button>
+                      <button type="button" aria-label={`Add 0.25 Balde for ${r.name}`} disabled={pending} onClick={() => stepBalde(r, 0.25)}>+</button>
+                    </div>
+                  </div>}
+                </td>
+                <td className="balde-price">{baldePrice ? money(baldePrice) : '—'}</td>
+                {otherProducts.map((p) => (
+                  <td className="quantity-cell" key={p.id}>
+                    <input className="inp" type="number" min={0} inputMode="decimal"
+                      step={p.pricing_mode === 'manual_amount' ? 0.01 : 1}
+                      aria-label={p.code === 'sago' ? `Sago amount in pesos for ${r.name}` : `${p.name} for ${r.name}`}
+                      value={inputValue(val(r, p))} placeholder="·" disabled={pending}
+                      onChange={(e) => updateValue(r, p, e.target.value)} />
+                  </td>
                 ))}
-                <td>{money(c)}</td><td>{money(r.opening)}</td><td>{money(a.overallBalance)}</td>
-                <td><input className="inp" style={{ width: 90 }} type="number" min={0} step={0.01} aria-label={`Payment for ${r.name}`}
-                  value={x?.payment ?? 0} onChange={(e) => edit(r, (s) => ({ ...s, payment: Number(e.target.value) || 0 }))} /></td>
-                <td>{paymentOverage > 0 && (x?.payment ?? 0) > 0
-                  ? <button className={`btn${x?.mark ? ' marked-change' : ' sec'}`} onClick={() => edit(r, (s) => ({ ...s, mark: !s.mark }))}>
+                <td className="current-total">{money(c)}</td>
+                <td className="previous-total">{money(r.opening)}</td>
+                <td className="overall-total">{money(a.overallBalance)}</td>
+                <td className="payment-cell"><input className="inp" type="number" min={0} step={0.01} inputMode="decimal" placeholder="0"
+                  aria-label={`Payment for ${r.name}`} value={inputValue(x?.payment ?? 0)} disabled={pending}
+                  onChange={(e) => {
+                    const next = e.target.value === '' ? 0 : Number(e.target.value);
+                    if (!Number.isFinite(next) || next < 0) return;
+                    edit(r, (s) => ({ ...s, payment: next }));
+                  }} /></td>
+                <td className="change-cell">{paymentOverage > 0 && (x?.payment ?? 0) > 0
+                  ? <button className={`btn${x?.mark ? ' marked-change' : ' sec'}`} disabled={pending} onClick={() => edit(r, (s) => ({ ...s, mark: !s.mark }))}>
                       {x?.mark ? `✓ Change ${money(paymentOverage)}` : `Mark ${money(paymentOverage)} as Change`}</button>
                   : a.unclassifiedOverpayment > 0 ? <span title="Unclassified overpayment">{money(a.unclassifiedOverpayment)} unclassified</span> : '—'}</td>
-                <td className={a.newBalance > 0 ? 'balance-owed' : ''}>{money(a.newBalance)}</td>
-                <td><button className="btn" disabled={!x || pending} onClick={() => save(r)}>Save</button></td>
+                <td className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</td>
+                <td className="save-cell"><button className="btn" disabled={!x || pending} onClick={() => save(r)}>Save</button></td>
               </tr>);
-          })}{visibleRows.length === 0 && <tr><td colSpan={products.length + 8} className="empty-state">No customers match this search.</td></tr>}</tbody>
+          })}{visibleRows.length === 0 && <tr><td colSpan={products.length + 9} className="empty-state">No customers match this search.</td></tr>}</tbody>
+          <tfoot><tr><td colSpan={products.length + 9}>
+            <div className="soya-formula">
+              <span>Total Balde: <strong>{quantity(totalBalde)}</strong></span>
+              <span className="formula-separator">|</span>
+              <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} = <strong className="formula-result">{quantity(soyaBeans)}</strong></span>
+            </div>
+          </td></tr></tfoot>
         </table>
       </div>
     </div>
