@@ -6,23 +6,20 @@ import { audit, requireUser } from '@/lib/auth';
 const num = (v: FormDataEntryValue | null) => { const n = Number(v); if (!(n >= 0)) throw new RangeError('Value must be zero or more'); return n; };
 
 export async function addCustomer(fd: FormData) {
-  const { sb, user } = await requireUser('admin');
+  const { sb } = await requireUser('admin');
   const name = String(fd.get('name') ?? '').trim();
-  if (!name) return;
-  const { data: c, error } = await sb.from('customers').insert({ display_name: name }).select('id').single();
+  if (!name || name.length > 120) throw new RangeError('Customer name must be between 1 and 120 characters');
+  const { error } = await sb.rpc('create_customer', { p_name: name });
   if (error) throw new Error(error.message);
-  const { data: p } = await sb.from('periods').select('id').eq('status', 'open').maybeSingle();
-  if (p) await sb.from('customer_period_accounts').insert({ period_id: p.id, customer_id: c.id });
-  await audit(sb, user.id, 'customer.create', 'customer', c.id, null, { name });
   revalidatePath('/customers');
 }
 
-export async function setCustomerStatus(fd: FormData) { // archive-first; restore brings them back
-  const { sb, user } = await requireUser('admin');
+export async function setCustomerStatus(fd: FormData) {
+  const { sb } = await requireUser('admin');
   const id = String(fd.get('id')); const status = String(fd.get('status'));
-  const archived = status === 'archived';
-  await sb.from('customers').update({ status, updated_at: new Date().toISOString(), archived_at: archived ? new Date().toISOString() : null, archived_by: archived ? user.id : null }).eq('id', id);
-  await audit(sb, user.id, archived ? 'customer.archive' : 'customer.restore', 'customer', id);
+  if (status !== 'active' && status !== 'archived') throw new RangeError('Invalid customer status');
+  const { error } = await sb.rpc('set_customer_status', { p_customer_id: id, p_status: status });
+  if (error) throw new Error(error.message);
   revalidatePath('/customers');
 }
 
