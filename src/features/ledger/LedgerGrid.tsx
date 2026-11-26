@@ -1,10 +1,9 @@
 'use client';
 import { useEffect, useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveFormula } from '@/features/admin/actions';
-import { saveEntry } from './actions';
+import { saveEntries, saveEntry } from './actions';
 import type { LedgerRow } from './data';
 
 type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 'manual_amount'; current_price: number | null };
@@ -28,7 +27,6 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
   const [multiplierDraft, setMultiplierDraft] = useState(String(formula.multiplier));
   const [adderDraft, setAdderDraft] = useState(String(formula.adder));
   const [pending, start] = useTransition();
-  const router = useRouter();
   const dirty = Object.keys(d).length > 0;
 
   useEffect(() => {
@@ -90,43 +88,39 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
     }
   };
 
-  const save = (r: LedgerRow) => start(async () => {
+  const save = (r: LedgerRow) => {
     const x = d[r.accountId];
     if (!x) return;
-    const res = await saveEntry({ accountId: r.accountId, values: x.vals, payment: x.payment, markChange: x.mark });
-    if (res.error) return setMsg(res.error);
-    setMsg(`Saved ${r.name} at ${new Date().toLocaleTimeString()}`);
-    setD((s) => { const n = { ...s }; delete n[r.accountId]; return n; });
-    router.refresh();
-  });
+    setMsg(`Saving ${r.name}…`);
+    start(async () => {
+      const res = await saveEntry({ accountId: r.accountId, values: x.vals, payment: x.payment, markChange: x.mark });
+      if (res.error) return setMsg(res.error);
+      setMsg(`Saved ${r.name} at ${new Date().toLocaleTimeString()}`);
+      setD((s) => { const n = { ...s }; delete n[r.accountId]; return n; });
+    });
+  };
 
-  const saveAll = () => start(async () => {
+  const saveAll = () => {
     const entries = Object.entries(d);
-    const saved: string[] = [];
-    let failure = '';
-    for (const [accountId, draft] of entries) {
-      const row = rows.find((item) => item.accountId === accountId);
-      if (!row) {
-        failure = 'A customer entry is no longer in this period. Reload the ledger before saving.';
-        break;
-      }
-      const result = await saveEntry({ accountId, values: draft.vals, payment: draft.payment, markChange: draft.mark });
-      if (result.error) {
-        failure = `Could not save ${row.name}: ${result.error}`;
-        break;
-      }
-      saved.push(accountId);
+    const accountIds = new Set(rows.map((row) => row.accountId));
+    if (entries.some(([accountId]) => !accountIds.has(accountId))) {
+      setMsg('A customer entry is no longer in this period. Reload the ledger before saving.');
+      return;
     }
-    if (saved.length) {
+    setMsg(`Saving ${entries.length} entries…`);
+    start(async () => {
+      const result = await saveEntries(entries.map(([accountId, draft]) => ({
+        accountId, values: draft.vals, payment: draft.payment, markChange: draft.mark,
+      })));
+      if (result.error) return setMsg(result.error);
       setD((current) => {
         const next = { ...current };
-        saved.forEach((accountId) => delete next[accountId]);
+        entries.forEach(([accountId]) => delete next[accountId]);
         return next;
       });
-      router.refresh();
-    }
-    setMsg(failure || `Saved ${saved.length} ${saved.length === 1 ? 'entry' : 'entries'}`);
-  });
+      setMsg(`Saved ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`);
+    });
+  };
 
   return (
     <div className="ledger-page ledger-reference">
@@ -147,7 +141,9 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
           <p className={`save-status${dirty ? ' is-dirty' : ''}`} role="status">
             {dirty ? '● Unsaved changes' : '✓ All changes saved'} {msg && <span>{msg}</span>}
           </p>
-          <button type="button" className="btn" disabled={!dirty || pending} onClick={saveAll}>Save changes</button>
+          <button type="button" className="btn" disabled={!dirty || pending} onClick={saveAll}>
+            {pending ? 'Saving…' : 'Save changes'}
+          </button>
         </div>
       </div>
       <div className="table-scroll ledger-grid-wrap">
