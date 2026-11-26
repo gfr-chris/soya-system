@@ -30,17 +30,26 @@ export async function setCustomerStatus(fd: FormData) {
   revalidatePath('/customers');
 }
 
-export async function savePrices(fd: FormData) { // edits stay in the form until Save Prices
-  const { sb, user } = await requireUser('admin');
-  const { data: prods } = await sb.from('products').select('id,pricing_mode,stock_tracked,current_price,reorder_threshold');
-  for (const p of prods ?? []) {
-    const patch: Record<string, number> = {};
-    if (p.pricing_mode === 'unit_price' && fd.has(`price_${p.id}`)) patch.current_price = num(fd.get(`price_${p.id}`));
-    if (p.stock_tracked && fd.has(`thr_${p.id}`)) patch.reorder_threshold = num(fd.get(`thr_${p.id}`));
-    if (Object.keys(patch).length) await sb.from('products').update(patch).eq('id', p.id);
+export async function savePrices(fd: FormData) {
+  const { sb } = await requireUser('admin');
+  const updates = new Map<string, { id: string; current_price?: number; reorder_threshold?: number }>();
+  const fieldPattern = /^(price|thr)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+  for (const [key, value] of fd.entries()) {
+    const match = fieldPattern.exec(key);
+    if (!match) continue;
+    const [, field, id] = match;
+    const patch = updates.get(id) ?? { id };
+    if (field === 'price') patch.current_price = num(value);
+    else patch.reorder_threshold = num(value);
+    updates.set(id, patch);
   }
-  await audit(sb, user.id, 'prices.save', 'products', null, prods, Object.fromEntries(fd.entries()));
+  if (updates.size === 0) return;
+  const { error } = await sb.rpc('save_product_settings', { p_changes: [...updates.values()] });
+  if (error) throw new Error(error.message);
+  revalidatePath('/ledger');
   revalidatePath('/settings');
+  revalidatePath('/inventory');
+  revalidatePath('/dashboard');
 }
 
 export async function saveFormula(fd: FormData) {
