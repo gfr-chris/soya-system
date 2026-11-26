@@ -18,8 +18,8 @@ export default async function Settings() {
         <button className="btn">Save prices</button>
       </form>
       <form action={saveFormula} className="card flex items-center gap-2">
-        <span>Soya bean = Σ Balde ×</span><input className="inp w-20" name="multiplier" type="number" step="any" defaultValue={fm.multiplier} />
-        <span>+</span><input className="inp w-20" name="adder" type="number" step="any" defaultValue={fm.adder} /><button className="btn">Save</button>
+        <span>Soya bean = Σ Balde ×</span><input className="inp w-20" name="multiplier" type="number" min={0} step="any" required defaultValue={fm.multiplier} aria-label="Soya bean multiplier" />
+        <span>+</span><input className="inp w-20" name="adder" type="number" min={0} step="any" required defaultValue={fm.adder} aria-label="Soya bean adder" /><button className="btn">Save</button>
       </form>
     </div>
   );
