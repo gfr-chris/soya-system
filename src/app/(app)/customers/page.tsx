@@ -1,18 +1,41 @@
 import { requireUser } from '@/lib/auth';
-import { addCustomer, setCustomerStatus } from '@/features/admin/actions';
+import { addCustomer } from '@/features/admin/actions';
+import CustomerStatusForm from '@/features/admin/CustomerStatusForm';
 
-export default async function Customers() {
+export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; view?: string }> }) {
   const { sb, profile } = await requireUser();
   const admin = profile.role !== 'staff';
-  const { data } = await sb.from('customers').select('id,display_name,status').order('display_name');
+  const { q = '', view = 'active' } = await searchParams;
+  const status = view === 'archived' ? 'archived' : 'active';
+  let customersQuery = sb.from('customers').select('id,display_name,status,created_at').eq('status', status).order('display_name');
+  if (q.trim()) customersQuery = customersQuery.ilike('display_name', `%${q.trim().replace(/[\\%_]/g, '\\$&')}%`);
+  const { data, error } = await customersQuery;
+  if (error) throw new Error(error.message);
   return (
-    <div className="grid gap-4">
-      {admin && <form action={addCustomer} className="flex gap-2"><input className="inp" name="name" placeholder="New customer" required /><button className="btn">Add</button></form>}
-      <table className="t"><tbody>{(data ?? []).map((c: any) => (
+    <div className="page-stack">
+      <div className="page-heading"><div><p className="eyebrow">CUSTOMER DIRECTORY</p><h1>Customers</h1></div></div>
+      {admin && <form action={addCustomer} className="card inline-form"><label htmlFor="customer-name">Add customer</label><input id="customer-name" className="inp" name="name" placeholder="Customer name" required maxLength={120} /><button className="btn">Add customer</button></form>}
+      <section className="card">
+        <div className="list-toolbar">
+          <div className="segmented">
+            <a className={status === 'active' ? 'selected' : ''} href={`/customers?view=active${q ? `&q=${encodeURIComponent(q)}` : ''}`}>Active</a>
+            <a className={status === 'archived' ? 'selected' : ''} href={`/customers?view=archived${q ? `&q=${encodeURIComponent(q)}` : ''}`}>Archived</a>
+          </div>
+          <form method="get" className="search-field">
+            <input type="hidden" name="view" value={status} />
+            <label className="sr-only" htmlFor="customer-search">Search customers</label>
+            <input id="customer-search" className="inp" name="q" defaultValue={q} placeholder="Search customers…" />
+            <button className="btn sec" type="submit">Search</button>
+          </form>
+        </div>
+        <div className="table-scroll">
+        <table className="t"><thead><tr><th>Customer</th><th>Status</th><th>Added</th><th>Action</th></tr></thead><tbody>{(data ?? []).map((c: any) => (
         <tr key={c.id}><td>{c.display_name}</td><td>{c.status}</td>
-          <td>{admin && <form action={setCustomerStatus}><input type="hidden" name="id" value={c.id} />
-            <input type="hidden" name="status" value={c.status === 'active' ? 'archived' : 'active'} />
-            <button className="btn sec">{c.status === 'active' ? 'Archive' : 'Restore'}</button></form>}</td></tr>))}</tbody></table>
+          <td>{new Date(c.created_at).toLocaleDateString('en-PH')}</td>
+          <td>{admin && <CustomerStatusForm id={c.id} name={c.display_name} status={c.status} />}</td></tr>))}
+          {(!data || data.length === 0) && <tr><td colSpan={4} className="empty-state">No {status} customers found.</td></tr>}
+        </tbody></table></div>
+      </section>
     </div>
   );
 }
