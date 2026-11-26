@@ -9,8 +9,9 @@ Apply the files in `supabase/migrations` to the target Supabase project in order
 `0003_atomic_ledger_save.sql`; period snapshot restore is in `0004_restore_period_snapshot.sql`; complete backup restore
 is in `0005_restore_full_backup.sql`; automatic open-period creation is in `0006_automatic_open_period.sql`. Apply every
 migration in order. Authenticated table permissions are in `0007_authenticated_table_grants.sql`; row-level security
-policies continue to restrict access. The restore migrations add functions and do not alter or remove existing records.
-A backup restore intentionally replaces business data, so use only after validating the preview and confirmation.
+policies continue to restrict reads and writes by role. The restore migrations add functions and do not alter or remove
+existing records. A backup restore intentionally replaces business data, so use only after validating the preview and
+confirmation.
 
 Full backup version 2 includes profile/role metadata but no Auth credentials. Restore is Owner-only and requires the
 backup's profile IDs to exist in the same Supabase Auth project.
