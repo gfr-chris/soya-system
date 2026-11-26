@@ -12,7 +12,7 @@ export default async function Ledger() {
   ]);
   if (error) throw new Error(error.message);
   if (!period) return <p>No open period. An admin must start one.</p>;
-  const formula = formulaSetting?.value_json ?? { multiplier: 1.5, adder: 2 };
+  const formula = formulaSetting?.value_json ?? { multiplier: 1, adder: 0 };
   return (
     <div className="page-stack">
       <div className="page-heading ledger-heading">
@@ -26,6 +26,7 @@ export default async function Ledger() {
         products={products}
         rows={rows}
         formula={{ multiplier: Number(formula.multiplier), adder: Number(formula.adder) }}
+        canEditFormula={admin}
       />
     </div>
   );

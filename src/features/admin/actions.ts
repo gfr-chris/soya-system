@@ -4,6 +4,13 @@ import { redirect } from 'next/navigation';
 import { audit, requireUser } from '@/lib/auth';
 
 const num = (v: FormDataEntryValue | null) => { const n = Number(v); if (!(n >= 0)) throw new RangeError('Value must be zero or more'); return n; };
+const formulaNumber = (fd: FormData, key: 'multiplier' | 'adder') => {
+  const raw = fd.get(key);
+  if (typeof raw !== 'string' || raw.trim() === '') throw new RangeError('Soya bean multiplier and adder are required');
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) throw new RangeError('Soya bean multiplier and adder must be valid non-negative numbers');
+  return value;
+};
 
 export async function addCustomer(fd: FormData) {
   const { sb } = await requireUser('admin');
@@ -38,10 +45,19 @@ export async function savePrices(fd: FormData) { // edits stay in the form until
 
 export async function saveFormula(fd: FormData) {
   const { sb, user } = await requireUser('admin');
-  const value = { multiplier: Number(fd.get('multiplier')), adder: Number(fd.get('adder')) };
-  await sb.from('app_settings').upsert({ key: 'soya_bean_formula', value_json: value, updated_by: user.id, updated_at: new Date().toISOString() });
-  await audit(sb, user.id, 'settings.formula', 'app_settings', 'soya_bean_formula', null, value);
+  const value = { multiplier: formulaNumber(fd, 'multiplier'), adder: formulaNumber(fd, 'adder') };
+  const { error } = await sb.from('app_settings').upsert({
+    key: 'soya_bean_formula', value_json: value, updated_by: user.id, updated_at: new Date().toISOString(),
+  });
+  if (error) throw new Error(error.message);
+  const { error: auditError } = await sb.from('audit_logs').insert({
+    actor_user_id: user.id, action: 'settings.formula', entity_type: 'app_settings',
+    entity_id: 'soya_bean_formula', before_json: null, after_json: value,
+  });
+  if (auditError) throw new Error(auditError.message);
   revalidatePath('/settings');
+  revalidatePath('/ledger');
+  revalidatePath('/dashboard');
 }
 
 export async function recordStock(fd: FormData) {

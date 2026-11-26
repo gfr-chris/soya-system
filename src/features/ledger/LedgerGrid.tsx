@@ -3,6 +3,7 @@ import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
+import { saveFormula } from '@/features/admin/actions';
 import { saveEntry } from './actions';
 import type { LedgerRow } from './data';
 
@@ -15,13 +16,25 @@ const labels: Record<string, string> = {
   bottle_soya: 'Bot. w/Soya', tabo: 'Tabo',
 };
 
-export default function LedgerGrid({ products, rows, formula }: { products: P[]; rows: LedgerRow[]; formula: Formula }) {
+export default function LedgerGrid({ products, rows, formula, canEditFormula }: {
+  products: P[];
+  rows: LedgerRow[];
+  formula: Formula;
+  canEditFormula: boolean;
+}) {
   const [d, setD] = useState<Record<string, D>>({});
   const [msg, setMsg] = useState('');
   const [query, setQuery] = useState('');
+  const [multiplierDraft, setMultiplierDraft] = useState(String(formula.multiplier));
+  const [adderDraft, setAdderDraft] = useState(String(formula.adder));
   const [pending, start] = useTransition();
   const router = useRouter();
   const dirty = Object.keys(d).length > 0;
+
+  useEffect(() => {
+    setMultiplierDraft(String(formula.multiplier));
+    setAdderDraft(String(formula.adder));
+  }, [formula.multiplier, formula.adder]);
 
   useEffect(() => { // warn before leaving with unsaved edits
     if (!dirty) return;
@@ -44,7 +57,13 @@ export default function LedgerGrid({ products, rows, formula }: { products: P[];
   const totalPayments = rows.reduce((sum, r) => sum + r.paid + (d[r.accountId]?.payment ?? 0), 0);
   const totalPrevious = rows.reduce((sum, r) => sum + r.opening, 0);
   const totalBalde = baldeProduct ? rows.reduce((sum, r) => sum + val(r, baldeProduct), 0) : 0;
-  const soyaBeans = totalBalde * formula.multiplier + formula.adder;
+  const multiplierValue = Number(multiplierDraft);
+  const adderValue = Number(adderDraft);
+  const formulaPreviewValid = multiplierDraft.trim() !== '' && adderDraft.trim() !== ''
+    && Number.isFinite(multiplierValue) && multiplierValue >= 0
+    && Number.isFinite(adderValue) && adderValue >= 0;
+  const formulaDirty = multiplierDraft !== String(formula.multiplier) || adderDraft !== String(formula.adder);
+  const soyaBeans = formulaPreviewValid ? totalBalde * multiplierValue + adderValue : null;
   const totalOutstanding = rows.reduce((sum, r) => {
     const x = d[r.accountId];
     return sum + computeAccount({
@@ -202,7 +221,23 @@ export default function LedgerGrid({ products, rows, formula }: { products: P[];
             <div className="soya-formula">
               <span>Total Balde: <strong>{quantity(totalBalde)}</strong></span>
               <span className="formula-separator">|</span>
-              <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} = <strong className="formula-result">{quantity(soyaBeans)}</strong></span>
+              {canEditFormula ? (
+                <form action={saveFormula} className="soya-formula-editor">
+                  <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> ×</span>
+                  <input className="inp formula-input" type="number" min={0} step="any" required name="multiplier"
+                    aria-label="Soya bean multiplier" value={multiplierDraft}
+                    onChange={(e) => setMultiplierDraft(e.target.value)} />
+                  <span>) +</span>
+                  <input className="inp formula-input" type="number" min={0} step="any" required name="adder"
+                    aria-label="Soya bean adder" value={adderDraft}
+                    onChange={(e) => setAdderDraft(e.target.value)} />
+                  <span>=</span>
+                  <strong className="formula-result">{soyaBeans === null ? '—' : quantity(soyaBeans)}</strong>
+                  <button className="btn" type="submit" disabled={!formulaDirty || !formulaPreviewValid}>Save formula</button>
+                </form>
+              ) : (
+                <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} = <strong className="formula-result">{quantity(formula.multiplier * totalBalde + formula.adder)}</strong></span>
+              )}
             </div>
           </td></tr></tfoot>
         </table>
