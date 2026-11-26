@@ -1,0 +1,67 @@
+'use server';
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import { audit, requireUser } from '@/lib/auth';
+
+const num = (v: FormDataEntryValue | null) => { const n = Number(v); if (!(n >= 0)) throw new RangeError('Value must be zero or more'); return n; };
+
+export async function addCustomer(fd: FormData) {
+  const { sb, user } = await requireUser('admin');
+  const name = String(fd.get('name') ?? '').trim();
+  if (!name) return;
+  const { data: c, error } = await sb.from('customers').insert({ display_name: name }).select('id').single();
+  if (error) throw new Error(error.message);
+  const { data: p } = await sb.from('periods').select('id').eq('status', 'open').maybeSingle();
+  if (p) await sb.from('customer_period_accounts').insert({ period_id: p.id, customer_id: c.id });
+  await audit(sb, user.id, 'customer.create', 'customer', c.id, null, { name });
+  revalidatePath('/customers');
+}
+
+export async function setCustomerStatus(fd: FormData) { // archive-first; restore brings them back
+  const { sb, user } = await requireUser('admin');
+  const id = String(fd.get('id')); const status = String(fd.get('status'));
+  const archived = status === 'archived';
+  await sb.from('customers').update({ status, updated_at: new Date().toISOString(), archived_at: archived ? new Date().toISOString() : null, archived_by: archived ? user.id : null }).eq('id', id);
+  await audit(sb, user.id, archived ? 'customer.archive' : 'customer.restore', 'customer', id);
+  revalidatePath('/customers');
+}
+
+export async function savePrices(fd: FormData) { // edits stay in the form until Save Prices
+  const { sb, user } = await requireUser('admin');
+  const { data: prods } = await sb.from('products').select('id,pricing_mode,stock_tracked,current_price,reorder_threshold');
+  for (const p of prods ?? []) {
+    const patch: Record<string, number> = {};
+    if (p.pricing_mode === 'unit_price' && fd.has(`price_${p.id}`)) patch.current_price = num(fd.get(`price_${p.id}`));
+    if (p.stock_tracked && fd.has(`thr_${p.id}`)) patch.reorder_threshold = num(fd.get(`thr_${p.id}`));
+    if (Object.keys(patch).length) await sb.from('products').update(patch).eq('id', p.id);
+  }
+  await audit(sb, user.id, 'prices.save', 'products', null, prods, Object.fromEntries(fd.entries()));
+  revalidatePath('/settings');
+}
+
+export async function saveFormula(fd: FormData) {
+  const { sb, user } = await requireUser('admin');
+  const value = { multiplier: Number(fd.get('multiplier')), adder: Number(fd.get('adder')) };
+  await sb.from('app_settings').upsert({ key: 'soya_bean_formula', value_json: value, updated_by: user.id, updated_at: new Date().toISOString() });
+  await audit(sb, user.id, 'settings.formula', 'app_settings', 'soya_bean_formula', null, value);
+  revalidatePath('/settings');
+}
+
+export async function recordStock(fd: FormData) {
+  const { sb, user } = await requireUser('admin');
+  if (fd.get('confirm') !== 'on') return;
+  const row = { product_id: String(fd.get('product')), movement_type: String(fd.get('type')), quantity_delta: Number(fd.get('qty')), note: String(fd.get('note') ?? ''), recorded_by: user.id };
+  const { error } = await sb.from('inventory_movements').insert(row);
+  if (error) throw new Error(error.message);
+  await audit(sb, user.id, 'stock.record', 'inventory_movements', row.product_id, null, row);
+  revalidatePath('/inventory');
+}
+
+export async function closePeriod(fd: FormData) {
+  const { sb } = await requireUser('admin');
+  if (fd.get('confirm') !== 'on') return;
+  const { error } = await sb.rpc('close_period', { p_label: String(fd.get('label') || `Period ${new Date().toISOString().slice(0, 10)}`) });
+  if (error) throw new Error(error.message);
+  revalidatePath('/', 'layout');
+  redirect('/periods');
+}

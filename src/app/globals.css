@@ -1,0 +1,7 @@
+@import "tailwindcss";
+body{background:#0b1215;color:#e5eef0;font-family:system-ui,sans-serif}
+.btn{background:#14b8a6;color:#042f2a;padding:.4rem .8rem;border-radius:.4rem;font-weight:600}
+.btn.sec{background:#1e2b30;color:#e5eef0}.btn:disabled{opacity:.4}
+.inp{background:#121c21;border:1px solid #28383e;border-radius:.3rem;padding:.3rem .5rem}
+.card{background:#101a1f;border:1px solid #22323a;border-radius:.6rem;padding:1rem}
+table.t{border-collapse:collapse;font-size:.85rem}.t th,.t td{padding:.3rem .5rem;border-bottom:1px solid #1e2b30;white-space:nowrap;text-align:left}
