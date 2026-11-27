@@ -25,9 +25,10 @@ backup's profile IDs to exist in the same Supabase Auth project.
 ## Ledger display
 
 The ledger can switch between Cards and Table layouts, filter customers by name, and sort alphabetically or by a
-custom drag-and-drop order. Layout and custom ordering preferences are saved in the current browser only. Clearing a
-row resets its editable values to zero as an unsaved draft; individual numeric fields can also be emptied to set them to
-zero. Save the row or all changes to commit edits.
+custom drag-and-drop order. Choose **Edit order** to reveal drag and move controls; they stay hidden otherwise. Layout
+and custom ordering preferences are saved in the current browser only. **Clear row** sits beside each customer name and
+resets editable values to zero as an unsaved draft; individual numeric fields can also be emptied to set them to zero.
+Save the row or all changes to commit edits.
 
 ## Customer management
 

@@ -228,6 +228,9 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-reference .search-field { width: min(100%, 300px); }
 .ledger-reference .search-field .inp { min-height: 36px; padding: 6px 10px; font-size: .85rem; }
 .ledger-filter-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.ledger-order-edit-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.ledger-order-edit-toggle svg { width: 14px; height: 14px; flex: 0 0 auto; }
+.ledger-order-edit-toggle.is-selected { border-color: rgba(0,201,160,.45); color: var(--teal); background: rgba(0,201,160,.1); }
 .ledger-sort-control { display: inline-flex; align-items: center; gap: 7px; color: var(--mid); font-size: .7rem; white-space: nowrap; }
 .ledger-sort-control .inp { width: auto; min-height: 36px; padding: 6px 9px; font-size: .78rem; }
 .ledger-view-toggle { display: inline-flex; gap: 4px; }
@@ -254,6 +257,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 }
 .ledger-customer-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ledger-customer-title h2 { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 1.05rem; }
+.ledger-customer-title .ledger-row-clear { flex: 0 0 auto; }
 .ledger-order-controls { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 3px; }
 .ledger-drag-handle,.ledger-order-step {
   display: inline-grid; place-items: center; width: 25px; height: 27px; padding: 0;
@@ -316,12 +320,12 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-grid-table tbody tr { transition: background-color .16s ease; }
 .ledger-grid-table tbody tr:hover { background: rgba(255,255,255,.035); }
 .ledger-grid-table tbody th { color: var(--text); font-weight: 600; }
-.ledger-table-customer { display: flex; align-items: center; gap: 7px; min-width: 165px; }
+.ledger-table-customer { display: flex; align-items: center; gap: 7px; min-width: 245px; }
+.ledger-table-customer > span { flex: 1 1 auto; }
+.ledger-table-clear { min-height: 28px; padding: 4px 7px; font-size: .62rem; }
 .ledger-table-input { width: 82px; min-height: 36px; padding: 6px; text-align: center; font: .82rem var(--mono); }
 .ledger-table-money { text-align: right !important; font: 600 .82rem var(--mono); }
 .ledger-table-save { min-height: 32px; padding: 5px 9px; font-size: .68rem; }
-.ledger-table-actions { display: flex; align-items: center; gap: 6px; }
-.ledger-table-actions .btn { min-height: 32px; padding: 5px 9px; font-size: .68rem; }
 .ledger-grid-table .balance-owed { color: var(--red); }
 .soya-formula-card {
   padding: 11px 14px; border: 1px solid var(--line); border-radius: 8px;
@@ -392,7 +396,7 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .ledger-payment-field { width: 100%; }
   .ledger-change-field { min-width: 0; }
   .ledger-grid-table th,.ledger-grid-table td { min-width: 76px; padding: 6px; }
-  .ledger-table-customer { min-width: 150px; }
+  .ledger-table-customer { min-width: 225px; }
   .ledger-table-input { width: 74px; min-height: 40px; font-size: 16px; }
   .soya-formula-card { padding: 10px; }
   .soya-formula { justify-content: flex-start; font-size: .78rem; }

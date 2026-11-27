@@ -31,6 +31,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const [query, setQuery] = useState('');
   const [view, setView] = useState<LedgerView>('cards');
   const [sortMode, setSortMode] = useState<LedgerSortMode>('name');
+  const [editingOrder, setEditingOrder] = useState(false);
   const [customOrder, setCustomOrder] = useState<string[]>([]);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [draggingCustomer, setDraggingCustomer] = useState<string | null>(null);
@@ -112,17 +113,19 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   };
   const handleDrop = (event: DragEvent<HTMLElement>, targetId: string) => {
     event.preventDefault();
+    if (!editingOrder) return;
     const sourceId = event.dataTransfer.getData('text/plain') || draggingCustomer;
     if (sourceId) moveCustomer(sourceId, targetId);
     setDraggingCustomer(null);
   };
   const handleDragStart = (event: DragEvent<HTMLButtonElement>, customerId: string) => {
+    if (!editingOrder) return;
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', customerId);
     setDraggingCustomer(customerId);
   };
   const isSavingRow = (accountId: string) => busyAction?.kind === 'row' && busyAction.accountId === accountId;
-  const rowOrderControls = (row: LedgerRow, index: number) => sortMode === 'custom' ? (
+  const rowOrderControls = (row: LedgerRow, index: number) => sortMode === 'custom' && editingOrder ? (
     <span className="ledger-order-controls">
       <button type="button" className="ledger-drag-handle" draggable
         aria-label={`Drag to reorder ${row.name}`} title="Drag to reorder"
@@ -283,11 +286,31 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           </label>
           <label className="ledger-sort-control">
             <span>Order</span>
-            <select className="inp" value={sortMode} onChange={(event) => setSortMode(event.target.value === 'custom' ? 'custom' : 'name')}>
+            <select className="inp" value={sortMode} onChange={(event) => {
+              setSortMode(event.target.value === 'custom' ? 'custom' : 'name');
+              setEditingOrder(false);
+              setDraggingCustomer(null);
+            }}>
               <option value="name">Name A–Z</option>
               <option value="custom">Custom (drag to arrange)</option>
             </select>
           </label>
+          {sortMode === 'custom' && <button
+            type="button"
+            className={`btn sec ledger-order-edit-toggle${editingOrder ? ' is-selected' : ''}`}
+            aria-pressed={editingOrder}
+            onClick={() => {
+              setEditingOrder((current) => !current);
+              setDraggingCustomer(null);
+            }}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              {editingOrder
+                ? <path d="m3 8 3.2 3.2L13 4.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                : <path d="m10.9 2.2 2.9 2.9-8.6 8.6-3.5.7.7-3.5 8.5-8.7Zm-1 1 2.9 2.9" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />}
+            </svg>
+            {editingOrder ? 'Done' : 'Edit order'}
+          </button>}
           <div className="ledger-view-toggle" role="group" aria-label="Ledger layout">
             <button type="button" className={`btn sec${view === 'cards' ? ' is-selected' : ''}`} aria-pressed={view === 'cards'} onClick={() => setView('cards')}>Cards</button>
             <button type="button" className={`btn sec${view === 'table' ? ' is-selected' : ''}`} aria-pressed={view === 'table'} onClick={() => setView('table')}>Table</button>
@@ -320,11 +343,14 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
               <article
                 className={`ledger-customer-card${draggingCustomer === r.customerId ? ' is-dragging' : ''}`}
                 key={r.accountId}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={(event) => handleDrop(event, r.customerId)}
+                onDragOver={editingOrder ? (event) => event.preventDefault() : undefined}
+                onDrop={editingOrder ? (event) => handleDrop(event, r.customerId) : undefined}
               >
                 <header className="ledger-customer-heading">
-                  <div className="ledger-customer-title">{rowOrderControls(r, index)}<h2>{r.name}</h2></div>
+                  <div className="ledger-customer-title">
+                    {rowOrderControls(r, index)}<h2>{r.name}</h2>
+                    <button type="button" className="btn sec ledger-row-clear" aria-label={`Clear fields for ${r.name}`} disabled={pending} onClick={() => clearRow(r)}>Clear row</button>
+                  </div>
                   <label className="ledger-opening-field">
                     <span>Previous balance</span>
                     <span className="ledger-money-input">
@@ -381,7 +407,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                         {markedChangeFor(r) ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}</button>
                     : a.unclassifiedOverpayment > 0 ? <strong>{money(a.unclassifiedOverpayment)} unclassified</strong> : <strong>—</strong>}</div>
                   <div><span>New balance</span><strong className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</strong></div>
-                  <button type="button" className="btn sec ledger-row-clear" aria-label={`Clear fields for ${r.name}`} disabled={pending} onClick={() => clearRow(r)}>Clear row</button>
                   <button className="btn ledger-row-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
                     {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
                   </button>
@@ -414,10 +439,13 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                 <tr
                   key={r.accountId}
                   className={draggingCustomer === r.customerId ? 'is-dragging' : ''}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => handleDrop(event, r.customerId)}
+                  onDragOver={editingOrder ? (event) => event.preventDefault() : undefined}
+                  onDrop={editingOrder ? (event) => handleDrop(event, r.customerId) : undefined}
                 >
-                  <th scope="row"><div className="ledger-table-customer">{rowOrderControls(r, index)}<span>{r.name}</span></div></th>
+                  <th scope="row"><div className="ledger-table-customer">
+                    {rowOrderControls(r, index)}<span>{r.name}</span>
+                    <button type="button" className="btn sec ledger-table-clear" aria-label={`Clear fields for ${r.name}`} disabled={pending} onClick={() => clearRow(r)}>Clear</button>
+                  </div></th>
                   {products.map((product) => (
                     <td key={product.id}>
                       <input
@@ -463,12 +491,9 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                       : account.unclassifiedOverpayment > 0 ? <span>{money(account.unclassifiedOverpayment)} unclassified</span> : '—'}
                   </td>
                   <td className={`ledger-table-money${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</td>
-                  <td><div className="ledger-table-actions">
-                    <button type="button" className="btn sec" aria-label={`Clear fields for ${r.name}`} disabled={pending} onClick={() => clearRow(r)}>Clear</button>
-                    <button type="button" className="btn ledger-table-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
-                      {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
-                    </button>
-                  </div></td>
+                  <td><button type="button" className="btn ledger-table-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
+                    {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
+                  </button></td>
                 </tr>
               );
             })}</tbody>
