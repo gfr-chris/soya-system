@@ -2,90 +2,115 @@ import Link from 'next/link';
 import { requireUser } from '@/lib/auth';
 import { closePeriod } from '@/features/admin/actions';
 import RestorePeriodForm from '@/features/admin/RestorePeriodForm';
+import LedgerGrid from '@/features/ledger/LedgerGrid';
+import { loadHistoricalLedger } from '@/features/ledger/data';
 import { peso } from '@/lib/format';
 
 export default async function Periods({ searchParams }: { searchParams: Promise<{ snapshot?: string }> }) {
-  const { sb } = await requireUser('admin');
+  const { sb, profile } = await requireUser();
+  const isAdmin = profile.role !== 'staff';
   const { error: ensureError } = await sb.rpc('ensure_open_period');
   if (ensureError) throw new Error(ensureError.message);
+
   const { snapshot: selectedId } = await searchParams;
-  const [{ data: open, error: openError }, { data: snaps, error: snapshotsError }] = await Promise.all([
+  const validSnapshotId = selectedId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(selectedId);
+  const [{ data: open, error: openError }, { data: snaps, error: snapshotsError }, { data: selected, error: selectedError }] = await Promise.all([
     sb.from('periods').select('id,label').eq('status', 'open').maybeSingle(),
     sb.from('period_snapshots').select('id,period_id,created_at,summary_totals').order('created_at', { ascending: false }),
+    validSnapshotId
+      ? sb.from('period_snapshots').select('id,period_id,created_at,summary_totals').eq('id', selectedId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
   ]);
   if (openError) throw new Error(openError.message);
   if (snapshotsError) throw new Error(snapshotsError.message);
-  const validSnapshotId = selectedId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(selectedId);
-  const { data: selected, error: selectedError } = validSnapshotId
-    ? await sb.from('period_snapshots').select('id,period_id,snapshot_data,summary_totals,created_at').eq('id', selectedId).maybeSingle()
-    : { data: null, error: null };
   if (selectedError) throw new Error(selectedError.message);
+
+  const latestSnapshotsByPeriod = new Map<string, any>();
+  for (const snapshot of snaps ?? []) {
+    if (!latestSnapshotsByPeriod.has(snapshot.period_id)) {
+      latestSnapshotsByPeriod.set(snapshot.period_id, snapshot);
+    }
+  }
+  const latestSnapshots = [...latestSnapshotsByPeriod.values()];
   const periodIds = [...new Set([...(snaps ?? []).map((snapshot: any) => snapshot.period_id), selected?.period_id].filter(Boolean))];
-  const { data: historicalPeriods, error: historicalPeriodsError } = periodIds.length
-    ? await sb.from('periods').select('id,label,status').in('id', periodIds)
+  const { data: historicalPeriods, error: periodsError } = periodIds.length
+    ? await sb.from('periods').select('id,label,status,ends_at').in('id', periodIds)
     : { data: [], error: null };
-  if (historicalPeriodsError) throw new Error(historicalPeriodsError.message);
+  if (periodsError) throw new Error(periodsError.message);
   const periodDetails = new Map((historicalPeriods ?? []).map((period: any) => [period.id, period]));
-  const accounts: any[] = Array.isArray(selected?.snapshot_data?.accounts) ? selected.snapshot_data.accounts : [];
-  const customerIds = [...new Set(accounts.map((account) => account.customer_id).filter(Boolean))];
-  const { data: customerRows, error: customersError } = customerIds.length
-    ? await sb.from('customers').select('id,display_name').in('id', customerIds)
-    : { data: [], error: null };
-  if (customersError) throw new Error(customersError.message);
-  const customerNames = new Map((customerRows ?? []).map((customer: any) => [customer.id, customer.display_name]));
-  const selectedData = selected?.snapshot_data ?? {};
   const selectedPeriod = selected ? periodDetails.get(selected.period_id) : null;
+  const latestSelectedSnapshot = selected
+    ? latestSnapshotsByPeriod.get(selected.period_id) ?? selected
+    : null;
+  const historicalLedger = selected && selectedPeriod?.status === 'closed'
+    ? await loadHistoricalLedger(sb, selected.period_id)
+    : null;
   const sourceLabel = selectedPeriod?.label ?? 'historical period';
+
   return (
     <div className="page-stack">
-      <div className="page-heading"><div><p className="eyebrow">PERIOD MANAGEMENT</p><h1>Periods &amp; history</h1></div></div>
-      <form action={closePeriod} className="card period-close-card">
+      <div className="page-heading">
+        <div><p className="eyebrow">PERIOD MANAGEMENT</p><h1>Periods &amp; history</h1></div>
+      </div>
+      {isAdmin && <form action={closePeriod} className="card period-close-card">
         <div>
           <h2>Close “{open?.label ?? 'No open period'}”</h2>
-          <p className="muted-copy">Period Closing is the only day-reset. It saves an immutable snapshot, carries unpaid balances forward, and preserves stock counts.</p>
+          <p className="muted-copy">Closing saves the current ledger and carries unpaid balances into a new period.</p>
         </div>
         <input className="inp" name="label" maxLength={120} placeholder="Next period label" disabled={!open} />
         <label className="check-line"><input type="checkbox" name="confirm" required disabled={!open} /> I reviewed the current period and want to close it</label>
         <button className="btn" disabled={!open}>Close period</button>
-      </form>
+      </form>}
       <section className="card">
-        <div className="section-heading"><div><h2>Closed period history</h2><p className="muted-copy">Preview a saved snapshot before restoring it.</p></div></div>
+        <div className="section-heading">
+          <div><h2>Closed period history</h2><p className="muted-copy">Open a day to review or correct its ledger. Corrections update every later balance.</p></div>
+        </div>
         <div className="table-scroll">
-          <table className="t"><thead><tr><th>Closed</th><th>Period</th><th>Sales</th><th>Payments</th><th>Outstanding</th><th /></tr></thead>
-            <tbody>{(snaps ?? []).map((s: any) => <tr key={s.id}>
-              <td>{new Date(s.created_at).toLocaleString('en-PH')}</td><td>{periodDetails.get(s.period_id)?.label ?? 'Period'}</td>
-              <td>{peso(Number(s.summary_totals.sales ?? 0))}</td><td>{peso(Number(s.summary_totals.payments ?? 0))}</td><td>{peso(Number(s.summary_totals.outstanding ?? 0))}</td>
-              <td><Link className="btn sec" href={`/periods?snapshot=${encodeURIComponent(s.id)}`}>Preview</Link></td>
-            </tr>)}
+          <table className="t"><thead><tr><th>Closed</th><th>Period / day</th><th>Sales</th><th>Payments</th><th>Outstanding</th><th /></tr></thead>
+            <tbody>{latestSnapshots.map((snapshot: any) => (
+              <tr key={snapshot.id}>
+                <td>{new Date(periodDetails.get(snapshot.period_id)?.ends_at ?? snapshot.created_at).toLocaleString('en-PH')}</td>
+                <td>{periodDetails.get(snapshot.period_id)?.label ?? 'Period'}</td>
+                <td>{peso(Number(snapshot.summary_totals?.sales ?? 0))}</td>
+                <td>{peso(Number(snapshot.summary_totals?.payments ?? 0))}</td>
+                <td>{peso(Number(snapshot.summary_totals?.outstanding ?? 0))}</td>
+                <td><Link className="btn sec" href={`/periods?snapshot=${encodeURIComponent(snapshot.id)}#historical-ledger`}>Open ledger</Link></td>
+              </tr>
+            ))}
             {(!snaps || snaps.length === 0) && <tr><td colSpan={6} className="empty-state">No period snapshots yet.</td></tr>}</tbody>
           </table>
         </div>
       </section>
       {selected && (
-        <section className="card page-stack">
+        <section className="card page-stack" id="historical-ledger">
           <div className="section-heading">
-            <div><p className="eyebrow">SNAPSHOT PREVIEW</p><h2>{sourceLabel}</h2><p className="muted-copy">Saved {new Date(selected.created_at).toLocaleString('en-PH')}</p></div>
-            <Link className="btn sec" href="/periods">Close preview</Link>
+            <div>
+              <p className="eyebrow">HISTORICAL LEDGER</p>
+              <h2>{sourceLabel}</h2>
+              <p className="muted-copy">
+                Closed {new Date(selectedPeriod?.ends_at ?? selected.created_at).toLocaleString('en-PH')}.
+                {latestSelectedSnapshot && new Date(latestSelectedSnapshot.created_at).getTime() !== new Date(selected.created_at).getTime()
+                  ? ` Latest correction saved ${new Date(latestSelectedSnapshot.created_at).toLocaleString('en-PH')}.`
+                  : ''} Historical payment edits replace that day’s total; all saved corrections recalculate this day and carry the balance through later days.
+              </p>
+            </div>
+            <Link className="btn sec" href="/periods">Close ledger</Link>
           </div>
-          <div className="stats-grid snapshot-stats">
-            <div className="stat-card"><span>Customers</span><strong>{accounts.length}</strong></div>
-            <div className="stat-card"><span>Sales</span><strong>{peso(Number(selected.summary_totals.sales ?? 0))}</strong></div>
-            <div className="stat-card"><span>Payments</span><strong>{peso(Number(selected.summary_totals.payments ?? 0))}</strong></div>
-            <div className="stat-card"><span>Outstanding</span><strong>{peso(Number(selected.summary_totals.outstanding ?? 0))}</strong></div>
-            <div className="stat-card"><span>Ledger entries</span><strong>{Array.isArray(selectedData.ledger_items) ? selectedData.ledger_items.length : 0}</strong></div>
-            <div className="stat-card"><span>Payments recorded</span><strong>{Array.isArray(selectedData.payments) ? selectedData.payments.length : 0}</strong></div>
-          </div>
-          <div className="table-scroll">
-            <table className="t"><thead><tr><th>Customer</th><th>Previous balance</th><th>Closing balance</th></tr></thead>
-              <tbody>{accounts.map((account) => <tr key={account.id}>
-                <td>{customerNames.get(account.customer_id) ?? 'Customer no longer available'}</td>
-                <td>{peso(Number(account.opening_balance ?? 0))}</td>
-                <td>{peso(Number(account.closing_balance ?? 0))}</td>
-              </tr>)}
-              {accounts.length === 0 && <tr><td colSpan={3} className="empty-state">This snapshot has no customer accounts.</td></tr>}</tbody>
-            </table>
-          </div>
-          {selectedPeriod?.status === 'closed' && <RestorePeriodForm snapshotId={selected.id} sourceLabel={sourceLabel} />}
+          {historicalLedger ? (
+            <LedgerGrid
+              key={selected.period_id}
+              mode="historical"
+              periodId={selected.period_id}
+              products={historicalLedger.products}
+              rows={historicalLedger.rows}
+              formula={{ multiplier: 1, adder: 0 }}
+              canEditFormula={false}
+              showFormula={false}
+            />
+          ) : <p className="form-message" role="alert">This period is no longer available for historical editing.</p>}
+          {isAdmin && selectedPeriod?.status === 'closed' && (
+            <RestorePeriodForm snapshotId={latestSelectedSnapshot?.id ?? selected.id} sourceLabel={sourceLabel} />
+          )}
         </section>
       )}
     </div>
