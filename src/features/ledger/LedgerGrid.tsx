@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState, useTransition, type DragEvent } from 'rea
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveEntries, saveHistoricalEntries } from './actions';
-import LoadingSpinner from '@/components/LoadingSpinner';
 import type { LedgerRow } from './data';
 import { moveCustomerInOrder, orderLedgerRows, type LedgerSortMode } from './order';
 
@@ -285,7 +284,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
             {dirty ? '● Unsaved changes' : '✓ All changes saved'} {msg && <span>{msg}</span>}
           </p>
           <button type="button" className="btn" disabled={!dirty || pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={saveAll}>
-            {busyAction?.kind === 'all' && <LoadingSpinner />}{busyAction?.kind === 'all' ? 'Saving…' : 'Save changes'}
+            {busyAction?.kind === 'all' ? 'Saving…' : 'Save changes'}
           </button>
         </div>
       </div>
@@ -369,7 +368,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                     : a.unclassifiedOverpayment > 0 ? <strong>{money(a.unclassifiedOverpayment)} unclassified</strong> : <strong>—</strong>}</div>
                   <div><span>New balance</span><strong className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</strong></div>
                   <button className="btn ledger-row-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
-                    {isSavingRow(r.accountId) && <LoadingSpinner />}
                     {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
                   </button>
                 </footer>
@@ -451,7 +449,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                   </td>
                   <td className={`ledger-table-money${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</td>
                   <td><button type="button" className="btn ledger-table-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
-                    {isSavingRow(r.accountId) && <LoadingSpinner />}
                     {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
                   </button></td>
                 </tr>
