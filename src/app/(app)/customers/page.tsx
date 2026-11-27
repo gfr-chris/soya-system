@@ -1,6 +1,6 @@
 import { requireUser } from '@/lib/auth';
-import { addCustomer } from '@/features/admin/actions';
-import CustomerStatusForm from '@/features/admin/CustomerStatusForm';
+import { addCustomers } from '@/features/admin/actions';
+import CustomerDirectoryTable from '@/features/admin/CustomerDirectoryTable';
 import SubmitButton from '@/components/SubmitButton';
 
 export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; view?: string }> }) {
@@ -15,7 +15,12 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   return (
     <div className="page-stack">
       <div className="page-heading"><div><p className="eyebrow">CUSTOMER DIRECTORY</p><h1>Customers</h1></div></div>
-      {admin && <form action={addCustomer} className="card inline-form"><label htmlFor="customer-name">Add customer</label><input id="customer-name" className="inp" name="name" placeholder="Customer name" required maxLength={120} /><SubmitButton pendingText="Adding…">Add customer</SubmitButton></form>}
+      {admin && <form action={addCustomers} className="card grid gap-2 bulk-customer-form">
+        <label htmlFor="customer-name">Add one or more customers</label>
+        <p className="muted-copy">Enter one name per line. Empty lines are ignored; up to 500 names can be added at once.</p>
+        <textarea id="customer-name" className="inp" name="names" rows={4} required placeholder={'Customer name\nAnother customer'} />
+        <SubmitButton pendingText="Adding customers…">Add customers</SubmitButton>
+      </form>}
       <section className="card">
         <div className="list-toolbar">
           <div className="segmented">
@@ -29,13 +34,14 @@ export default async function Customers({ searchParams }: { searchParams: Promis
             <button className="btn sec" type="submit">Search</button>
           </form>
         </div>
-        <div className="table-scroll">
-        <table className="t"><thead><tr><th>Customer</th><th>Status</th><th>Added</th><th>Action</th></tr></thead><tbody>{(data ?? []).map((c: any) => (
-        <tr key={c.id}><td>{c.display_name}</td><td>{c.status}</td>
-          <td>{new Date(c.created_at).toLocaleDateString('en-PH')}</td>
-          <td>{admin && <CustomerStatusForm id={c.id} name={c.display_name} status={c.status} />}</td></tr>))}
-          {(!data || data.length === 0) && <tr><td colSpan={4} className="empty-state">No {status} customers found.</td></tr>}
-        </tbody></table></div>
+        <CustomerDirectoryTable
+          customers={(data ?? []).map((customer: any) => ({
+            ...customer,
+            createdAtLabel: new Date(customer.created_at).toLocaleDateString('en-PH'),
+          }))}
+          admin={admin}
+          status={status}
+        />
       </section>
     </div>
   );

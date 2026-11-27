@@ -170,9 +170,13 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .t .inp { min-height: 34px; padding: 6px 7px; font: .76rem var(--mono); }
 .balance-owed { color: var(--amber); font-family: var(--mono); }
 .empty-state { padding: 26px !important; color: var(--mid); text-align: center !important; }
-.inline-form { display: flex; align-items: center; gap: 10px; }
-.inline-form label { color: var(--mid); font-size: .75rem; white-space: nowrap; }
-.inline-form .inp { max-width: 420px; }
+.bulk-customer-form { max-width: 720px; }
+.bulk-customer-form textarea { min-height: 100px; resize: vertical; }
+.customer-bulk-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.customer-bulk-toolbar p { margin: 0; color: var(--mid); font-size: .75rem; }
+.customer-bulk-buttons { display: flex; align-items: center; gap: 8px; }
+.t .customer-selection-cell { min-width: 54px; width: 54px; text-align: center; }
+.customer-selection-cell input { width: 16px; height: 16px; vertical-align: middle; }
 .segmented { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--rim); border-radius: 8px; background: var(--deep); }
 .segmented a {
   padding: 7px 12px; border-radius: 6px; color: var(--mid); font-size: .7rem; text-decoration: none;
@@ -296,6 +300,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-change-field { min-width: 100px; color: var(--teal); }
 .ledger-customer-summary .btn { min-height: 36px; padding: 7px 16px; font-size: .78rem; }
 .ledger-row-save { margin-left: auto; }
+.ledger-row-clear { min-height: 36px; padding: 7px 12px; font-size: .72rem; }
 .ledger-customer-card .inp:disabled { opacity: .65; }
 .ledger-table-scroll { width: 100%; overflow: auto; border: 1px solid var(--line); border-radius: 9px; background: rgba(17,19,24,.72); animation: view-enter .24s var(--ease-ui) both; }
 .ledger-grid-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: .75rem; }
@@ -315,6 +320,8 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-table-input { width: 82px; min-height: 36px; padding: 6px; text-align: center; font: .82rem var(--mono); }
 .ledger-table-money { text-align: right !important; font: 600 .82rem var(--mono); }
 .ledger-table-save { min-height: 32px; padding: 5px 9px; font-size: .68rem; }
+.ledger-table-actions { display: flex; align-items: center; gap: 6px; }
+.ledger-table-actions .btn { min-height: 32px; padding: 5px 9px; font-size: .68rem; }
 .ledger-grid-table .balance-owed { color: var(--red); }
 .soya-formula-card {
   padding: 11px 14px; border: 1px solid var(--line); border-radius: 8px;
@@ -392,11 +399,9 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .t th,.t td { min-width: 82px; padding: 8px 7px; }
   .t th { font-size: .57rem; }
   .card { padding: 13px; }
-  .inline-form { align-items: stretch; flex-wrap: wrap; }
-  .inline-form label { width: 100%; }
-  .inline-form .inp { max-width: none; flex: 1 1 100%; }
-  .inline-form .btn { width: 100%; }
   .section-heading { align-items: stretch; flex-direction: column; }
+  .customer-bulk-toolbar { align-items: stretch; flex-direction: column; }
+  .customer-bulk-buttons { justify-content: flex-end; }
   .snapshot-stats { grid-template-columns: repeat(2,minmax(125px,1fr)); }
   .period-close-card .btn { width: 100%; }
 }
