@@ -3,11 +3,11 @@ import { useEffect, useMemo, useState, useTransition, type FormEvent } from 'rea
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveFormula } from '@/features/admin/actions';
-import { saveEntries, saveEntry } from './actions';
+import { saveEntries } from './actions';
 import type { LedgerRow } from './data';
 
 type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 'manual_amount'; current_price: number | null };
-type D = { vals: Record<string, number>; payment: number; mark: boolean };
+type D = { vals: Record<string, number>; payment: number; mark: boolean; opening?: number };
 type Formula = { multiplier: number; adder: number };
 const labels: Record<string, string> = {
   cup_3oz: '3oz', cup_5oz: '5oz', cup_6oz: '6oz', cup_7oz: '7oz', cup_8oz: '8oz',
@@ -55,7 +55,8 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
   const visibleRows = rows.filter((r) => r.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const totalSales = rows.reduce((sum, r) => sum + (rowCharges.get(r.accountId) ?? 0), 0);
   const totalPayments = rows.reduce((sum, r) => sum + r.paid + (d[r.accountId]?.payment ?? 0), 0);
-  const totalPrevious = rows.reduce((sum, r) => sum + r.opening, 0);
+  const opening = (r: LedgerRow) => d[r.accountId]?.opening ?? r.opening;
+  const totalPrevious = rows.reduce((sum, r) => sum + opening(r), 0);
   const totalBalde = baldeProduct ? rows.reduce((sum, r) => sum + val(r, baldeProduct), 0) : 0;
   const multiplierValue = Number(multiplierDraft);
   const adderValue = Number(adderDraft);
@@ -67,7 +68,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
   const totalOutstanding = rows.reduce((sum, r) => {
     const x = d[r.accountId];
     return sum + computeAccount({
-      previousBalance: r.opening,
+      previousBalance: opening(r),
       charges: rowCharges.get(r.accountId) ?? 0,
       payment: r.paid + (x?.payment ?? 0),
       markedAsChange: x?.mark ?? false,
@@ -117,7 +118,13 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
     if (!x) return;
     setMsg(`Saving ${r.name}…`);
     start(async () => {
-      const res = await saveEntry({ accountId: r.accountId, values: x.vals, payment: x.payment, markChange: x.mark });
+      const res = await saveEntries([{
+        accountId: r.accountId,
+        values: x.vals,
+        payment: x.payment,
+        markChange: x.mark,
+        ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
+      }]);
       if (res.error) return setMsg(res.error);
       setMsg(`Saved ${r.name} at ${new Date().toLocaleTimeString()}`);
       setD((s) => { const n = { ...s }; delete n[r.accountId]; return n; });
@@ -135,6 +142,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
     start(async () => {
       const result = await saveEntries(entries.map(([accountId, draft]) => ({
         accountId, values: draft.vals, payment: draft.payment, markChange: draft.mark,
+        ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
       })));
       if (result.error) return setMsg(result.error);
       setD((current) => {
@@ -170,107 +178,111 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
           </button>
         </div>
       </div>
-      <div className="table-scroll ledger-grid-wrap">
-        <table className="t ledger-table">
-          <thead><tr>
-            <th className="name-col">Name</th>
-            <th className="balde-col">Balde</th>
-            <th className="price-col">Price</th>
-            {otherProducts.map((p) => <th className={`product-col product-${p.code}`} key={p.id}
-              title={p.code === 'sago' ? 'Enter a direct peso amount' : undefined}>{labels[p.code] ?? p.name}</th>)}
-            <th className="current-col">Total Bal</th>
-            <th className="previous-col">Prev Bal</th>
-            <th className="overall-col">Overall Bal</th>
-            <th className="payment-col">Payment</th>
-            <th className="change-col">Change</th>
-            <th className="new-balance-col">New Bal</th>
-            <th className="save-col"><span className="sr-only">Save</span></th>
-          </tr></thead>
-          <tbody>{visibleRows.map((r) => {
+      <div className="ledger-customer-list">
+        {visibleRows.map((r) => {
             const x = d[r.accountId];
             const c = rowCharges.get(r.accountId) ?? 0;
-            const a = computeAccount({ previousBalance: r.opening, charges: c, payment: r.paid + (x?.payment ?? 0), markedAsChange: x?.mark ?? false });
+            const previousBalance = opening(r);
+            const a = computeAccount({ previousBalance, charges: c, payment: r.paid + (x?.payment ?? 0), markedAsChange: x?.mark ?? false });
             const paymentOverage = Math.max(a.potentialOverpayment - Math.max(r.paid - a.overallBalance, 0), 0);
             const balde = baldeProduct ? val(r, baldeProduct) : 0;
-            const baldePrice = baldeProduct
-              ? balde * (r.items[baldeProduct.id]?.price ?? Number(baldeProduct.current_price ?? 0))
-              : 0;
             return (
-              <tr key={r.accountId}>
-                <td className="name-cell">{r.name}</td>
-                <td className="balde-cell">
-                  {baldeProduct && <div className="balde-input-wrap">
-                    <input className="inp" type="number" min={0} step={0.25} inputMode="decimal"
-                      aria-label={`Balde quantity for ${r.name}`} value={inputValue(balde)} disabled={pending}
-                      onChange={(e) => updateValue(r, baldeProduct, e.target.value)} />
-                    <div className="balde-step-buttons">
-                      <button type="button" aria-label={`Subtract 0.25 Balde for ${r.name}`} disabled={pending || balde < 0.25} onClick={() => stepBalde(r, -0.25)}>−</button>
-                      <button type="button" aria-label={`Add 0.25 Balde for ${r.name}`} disabled={pending} onClick={() => stepBalde(r, 0.25)}>+</button>
-                    </div>
+              <article className="ledger-customer-card" key={r.accountId}>
+                <header className="ledger-customer-heading">
+                  <h2>{r.name}</h2>
+                  <label className="ledger-opening-field">
+                    <span>Previous balance</span>
+                    <span className="ledger-money-input">
+                      <span>₱</span>
+                      <input className="inp" type="number" min={0} step={0.01} inputMode="decimal"
+                        aria-label={`Previous balance for ${r.name}`} value={inputValue(previousBalance)} disabled={pending}
+                        onChange={(e) => {
+                          const next = e.target.value === '' ? 0 : Number(e.target.value);
+                          if (!Number.isFinite(next) || next < 0) return;
+                          edit(r, (s) => ({ ...s, opening: next }));
+                        }} />
+                    </span>
+                  </label>
+                </header>
+                <div className="ledger-product-grid">
+                  {baldeProduct && <div className="ledger-product-field">
+                    <span>Balde <small>{money(baldeProduct.current_price ?? 0)} / unit</small></span>
+                    <span className="balde-input-wrap">
+                      <input className="inp" type="number" min={0} step={0.25} inputMode="decimal"
+                        aria-label={`Balde quantity for ${r.name}`} value={inputValue(balde)} disabled={pending}
+                        onChange={(e) => updateValue(r, baldeProduct, e.target.value)} />
+                      <span className="balde-step-buttons">
+                        <button type="button" aria-label={`Subtract 0.25 Balde for ${r.name}`} disabled={pending || balde < 0.25} onClick={() => stepBalde(r, -0.25)}>−</button>
+                        <button type="button" aria-label={`Add 0.25 Balde for ${r.name}`} disabled={pending} onClick={() => stepBalde(r, 0.25)}>+</button>
+                      </span>
+                    </span>
                   </div>}
-                </td>
-                <td className="balde-price">{baldePrice ? money(baldePrice) : '—'}</td>
-                {otherProducts.map((p) => (
-                  <td className="quantity-cell" key={p.id}>
-                    <input className="inp" type="number" min={0} inputMode="decimal"
-                      step={p.pricing_mode === 'manual_amount' ? 0.01 : 1}
-                      aria-label={p.code === 'sago' ? `Sago amount in pesos for ${r.name}` : `${p.name} for ${r.name}`}
-                      value={inputValue(val(r, p))} placeholder="·" disabled={pending}
-                      onChange={(e) => updateValue(r, p, e.target.value)} />
-                  </td>
-                ))}
-                <td className="current-total">{money(c)}</td>
-                <td className="previous-total">{money(r.opening)}</td>
-                <td className="overall-total">{money(a.overallBalance)}</td>
-                <td className="payment-cell"><input className="inp" type="number" min={0} step={0.01} inputMode="decimal" placeholder="0"
-                  aria-label={`Payment for ${r.name}`} value={inputValue(x?.payment ?? 0)} disabled={pending}
-                  onChange={(e) => {
-                    const next = e.target.value === '' ? 0 : Number(e.target.value);
-                    if (!Number.isFinite(next) || next < 0) return;
-                    edit(r, (s) => ({ ...s, payment: next }));
-                  }} /></td>
-                <td className="change-cell">{paymentOverage > 0 && (x?.payment ?? 0) > 0
-                  ? <button className={`btn${x?.mark ? ' marked-change' : ' sec'}`} disabled={pending} onClick={() => edit(r, (s) => ({ ...s, mark: !s.mark }))}>
-                      {x?.mark ? `✓ Change ${money(paymentOverage)}` : `Mark ${money(paymentOverage)} as Change`}</button>
-                  : a.unclassifiedOverpayment > 0 ? <span title="Unclassified overpayment">{money(a.unclassifiedOverpayment)} unclassified</span> : '—'}</td>
-                <td className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</td>
-                <td className="save-cell"><button className="btn" disabled={!x || pending} onClick={() => save(r)}>Save</button></td>
-              </tr>);
-          })}{visibleRows.length === 0 && <tr><td colSpan={products.length + 9} className="empty-state">No customers match this search.</td></tr>}</tbody>
-          <tfoot><tr><td colSpan={products.length + 9}>
-            <div className="soya-formula">
-              <span>Total Balde: <strong>{quantity(totalBalde)}</strong></span>
-              <span className="formula-separator">|</span>
-              {canEditFormula && editingFormula ? (
-                <form onSubmit={submitFormula} className="soya-formula-editor">
-                  <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> ×</span>
-                  <input className="inp formula-input" type="number" min={0} step="any" required name="multiplier"
-                    aria-label="Soya bean multiplier" value={multiplierDraft}
-                    onChange={(e) => setMultiplierDraft(e.target.value)} />
-                  <span>) +</span>
-                  <input className="inp formula-input" type="number" min={0} step="any" required name="adder"
-                    aria-label="Soya bean adder" value={adderDraft}
-                    onChange={(e) => setAdderDraft(e.target.value)} />
-                  <span>=</span>
-                  <strong className="formula-result">{soyaBeans === null ? '—' : quantity(soyaBeans)}</strong>
-                  <button className="btn" type="submit" disabled={!formulaDirty || !formulaPreviewValid || pending}>
-                    {pending ? 'Saving…' : 'Save formula'}
-                  </button>
-                  <button className="btn sec" type="button" disabled={pending} onClick={cancelFormulaEdit}>Cancel</button>
-                  {formulaMessage && <span role="status">{formulaMessage}</span>}
-                </form>
-              ) : (
-                <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} = <strong className="formula-result">{quantity(formula.multiplier * totalBalde + formula.adder)}</strong>
-                  {canEditFormula && <button className="btn sec formula-edit-button" type="button" aria-label="Edit Soya bean formula" title="Edit Soya bean formula" disabled={pending} onClick={() => { setFormulaMessage(''); setEditingFormula(true); }}>
-                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L6 12l-3 1 1-3 7.5-7.5Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /><path d="m10.5 3.5 2 2" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
-                  </button>}
-                  {formulaMessage && <span className="formula-message" role="status">{formulaMessage}</span>}
-                </span>
-              )}
-            </div>
-          </td></tr></tfoot>
-        </table>
-      </div>
+                  {otherProducts.map((p) => (
+                    <label className="ledger-product-field" key={p.id}>
+                      <span>{labels[p.code] ?? p.name}{p.code === 'sago' && <small>peso amount</small>}</span>
+                      <input className="inp" type="number" min={0} inputMode="decimal"
+                        step={p.pricing_mode === 'manual_amount' ? 0.01 : 1}
+                        aria-label={p.code === 'sago' ? `Sago amount in pesos for ${r.name}` : `${p.name} for ${r.name}`}
+                        value={inputValue(val(r, p))} placeholder="0" disabled={pending}
+                        onChange={(e) => updateValue(r, p, e.target.value)} />
+                    </label>
+                  ))}
+                </div>
+                <footer className="ledger-customer-summary">
+                  <div><span>Current sales</span><strong className="current-total">{money(c)}</strong></div>
+                  <div><span>Overall balance</span><strong>{money(a.overallBalance)}</strong></div>
+                  <label className="ledger-payment-field"><span>Payment</span>
+                    <input className="inp" type="number" min={0} step={0.01} inputMode="decimal" placeholder="0"
+                      aria-label={`Payment for ${r.name}`} value={inputValue(x?.payment ?? 0)} disabled={pending}
+                      onChange={(e) => {
+                        const next = e.target.value === '' ? 0 : Number(e.target.value);
+                        if (!Number.isFinite(next) || next < 0) return;
+                        edit(r, (s) => ({ ...s, payment: next }));
+                      }} />
+                  </label>
+                  <div className="ledger-change-field"><span>Change</span>{paymentOverage > 0 && (x?.payment ?? 0) > 0
+                    ? <button className={`btn${x?.mark ? ' marked-change' : ' sec'}`} disabled={pending} onClick={() => edit(r, (s) => ({ ...s, mark: !s.mark }))}>
+                        {x?.mark ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}</button>
+                    : a.unclassifiedOverpayment > 0 ? <strong>{money(a.unclassifiedOverpayment)} unclassified</strong> : <strong>—</strong>}</div>
+                  <div><span>New balance</span><strong className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</strong></div>
+                  <button className="btn ledger-row-save" disabled={!x || pending} onClick={() => save(r)}>Save {pending ? '…' : ''}</button>
+                </footer>
+              </article>);
+          })}
+          {visibleRows.length === 0 && <p className="empty-state">No customers match this search.</p>}
+        </div>
+        <section className="soya-formula-card">
+          <div className="soya-formula">
+            <span>Total Balde: <strong>{quantity(totalBalde)}</strong></span>
+            <span className="formula-separator">|</span>
+            {canEditFormula && editingFormula ? (
+              <form onSubmit={submitFormula} className="soya-formula-editor">
+                <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> ×</span>
+                <input className="inp formula-input" type="number" min={0} step="any" required name="multiplier"
+                  aria-label="Soya bean multiplier" value={multiplierDraft}
+                  onChange={(e) => setMultiplierDraft(e.target.value)} />
+                <span>) +</span>
+                <input className="inp formula-input" type="number" min={0} step="any" required name="adder"
+                  aria-label="Soya bean adder" value={adderDraft}
+                  onChange={(e) => setAdderDraft(e.target.value)} />
+                <span>=</span>
+                <strong className="formula-result">{soyaBeans === null ? '—' : quantity(soyaBeans)}</strong>
+                <button className="btn" type="submit" disabled={!formulaDirty || !formulaPreviewValid || pending}>
+                  {pending ? 'Saving…' : 'Save formula'}
+                </button>
+                <button className="btn sec" type="button" disabled={pending} onClick={cancelFormulaEdit}>Cancel</button>
+                {formulaMessage && <span role="status">{formulaMessage}</span>}
+              </form>
+            ) : (
+              <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} = <strong className="formula-result">{quantity(formula.multiplier * totalBalde + formula.adder)}</strong>
+                {canEditFormula && <button className="btn sec formula-edit-button" type="button" aria-label="Edit Soya bean formula" title="Edit Soya bean formula" disabled={pending} onClick={() => { setFormulaMessage(''); setEditingFormula(true); }}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L6 12l-3 1 1-3 7.5-7.5Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /><path d="m10.5 3.5 2 2" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
+                </button>}
+                {formulaMessage && <span className="formula-message" role="status">{formulaMessage}</span>}
+              </span>
+            )}
+          </div>
+        </section>
     </div>
   );
 }

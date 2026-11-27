@@ -11,7 +11,8 @@ is in `0005_restore_full_backup.sql`; automatic open-period creation is in `0006
 migration in order. Authenticated table permissions are in `0007_authenticated_table_grants.sql`; row-level security
 policies continue to restrict reads and writes by role. Batched ledger and product saves are in
 `0008_batch_saves.sql`. The restore migrations add functions and do not alter or remove existing records. A backup
-restore intentionally replaces business data, so use only after validating the preview and confirmation.
+restore intentionally replaces business data, so use only after validating the preview and confirmation. Migration
+`0009_editable_opening_balance.sql` enables staff, admin, and owner users to edit and audit open-period previous balances.
 
 Full backup version 2 includes profile/role metadata but no Auth credentials. Restore is Owner-only and requires the
 backup's profile IDs to exist in the same Supabase Auth project.
