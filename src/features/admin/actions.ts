@@ -2,8 +2,12 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { audit, requireUser } from '@/lib/auth';
+import { MAX_CUSTOMERS_PER_BATCH, parseCustomerNames } from './customer-input';
 
 const num = (v: FormDataEntryValue | null) => { const n = Number(v); if (!(n >= 0)) throw new RangeError('Value must be zero or more'); return n; };
+const revalidateCustomerData = () => {
+  for (const path of ['/customers', '/ledger', '/dashboard', '/periods', '/reports']) revalidatePath(path);
+};
 const formulaNumber = (fd: FormData, key: 'multiplier' | 'adder') => {
   const raw = fd.get(key);
   if (typeof raw !== 'string' || raw.trim() === '') throw new RangeError('Soya bean multiplier and adder are required');
@@ -12,13 +16,32 @@ const formulaNumber = (fd: FormData, key: 'multiplier' | 'adder') => {
   return value;
 };
 
-export async function addCustomer(fd: FormData) {
+export async function addCustomers(fd: FormData) {
   const { sb } = await requireUser('admin');
-  const name = String(fd.get('name') ?? '').trim();
-  if (!name || name.length > 120) throw new RangeError('Customer name must be between 1 and 120 characters');
-  const { error } = await sb.rpc('create_customer', { p_name: name });
+  const rawNames = fd.get('names');
+  if (typeof rawNames !== 'string') throw new RangeError('Customer names are required');
+  const names = parseCustomerNames(rawNames);
+  const { data: createdCount, error } = await sb.rpc('create_customers', { p_names: names });
   if (error) throw new Error(error.message);
-  revalidatePath('/customers');
+  if (createdCount !== names.length) throw new Error('The created customer count did not match the request');
+  revalidateCustomerData();
+}
+
+export async function archiveCustomers(fd: FormData) {
+  const { sb } = await requireUser('admin');
+  const rawIds = fd.getAll('customerIds');
+  const ids = [...new Set(rawIds.filter((value): value is string => typeof value === 'string').map((id) => id.trim()))];
+  if (ids.length === 0) throw new RangeError('Select at least one active customer to archive');
+  if (ids.length > MAX_CUSTOMERS_PER_BATCH) {
+    throw new RangeError(`Archive no more than ${MAX_CUSTOMERS_PER_BATCH} customers at a time`);
+  }
+  if (ids.some((id) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) {
+    throw new RangeError('One or more selected customers are invalid');
+  }
+  const { data: archivedCount, error } = await sb.rpc('archive_customers', { p_customer_ids: ids });
+  if (error) throw new Error(error.message);
+  if (archivedCount !== ids.length) throw new Error('The archived customer count did not match the request');
+  revalidateCustomerData();
 }
 
 export async function setCustomerStatus(fd: FormData) {
@@ -27,7 +50,7 @@ export async function setCustomerStatus(fd: FormData) {
   if (status !== 'active' && status !== 'archived') throw new RangeError('Invalid customer status');
   const { error } = await sb.rpc('set_customer_status', { p_customer_id: id, p_status: status });
   if (error) throw new Error(error.message);
-  revalidatePath('/customers');
+  revalidateCustomerData();
 }
 
 export async function savePrices(fd: FormData) {

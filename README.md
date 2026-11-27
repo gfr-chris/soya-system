@@ -16,6 +16,8 @@ restore intentionally replaces business data, so use only after validating the p
 `0010_historical_ledger_edits.sql` enables audited corrections to closed ledgers and propagates corrected balances
 through later periods, appending corrected snapshot revisions and updating the current open-period carry-forward.
 Apply it after migrations `0001`–`0009` and before deploying the historical-ledger UI.
+`0011_bulk_customer_management.sql` adds atomic bulk customer creation and archiving. Apply it after `0010` before
+deploying the bulk customer-management UI.
 
 Full backup version 2 includes profile/role metadata but no Auth credentials. Restore is Owner-only and requires the
 backup's profile IDs to exist in the same Supabase Auth project.
@@ -23,7 +25,14 @@ backup's profile IDs to exist in the same Supabase Auth project.
 ## Ledger display
 
 The ledger can switch between Cards and Table layouts, filter customers by name, and sort alphabetically or by a
-custom drag-and-drop order. Layout and custom ordering preferences are saved in the current browser only.
+custom drag-and-drop order. Layout and custom ordering preferences are saved in the current browser only. Clearing a
+row resets its editable values to zero as an unsaved draft; individual numeric fields can also be emptied to set them to
+zero. Save the row or all changes to commit edits.
+
+## Customer management
+
+Admins can add up to 500 customers at once by entering one name per line. Active customers can be selected and archived
+in bulk; archiving preserves their ledger history and customers can be restored individually.
 
 ## Local checks
 

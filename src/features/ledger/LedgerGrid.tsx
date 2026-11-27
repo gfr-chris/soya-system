@@ -158,6 +158,20 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     if (!Number.isFinite(next) || next < 0) return;
     edit(r, (s) => ({ ...s, vals: { ...s.vals, [p.id]: next } }));
   };
+  const clearRow = (r: LedgerRow) => {
+    const paymentNote = isHistorical
+      ? 'This will set the recorded payment total for this historical day to zero.'
+      : 'Previously saved payments remain; this clears the pending payment entry.';
+    if (!window.confirm(`Clear all editable fields for ${r.name}? Product quantities and previous balance will be set to zero. ${paymentNote}`)) return;
+    edit(r, () => ({
+      vals: Object.fromEntries(products.map((product) => [product.id, 0])),
+      payment: 0,
+      ...(isHistorical ? { paymentTotal: 0 } : {}),
+      mark: false,
+      opening: 0,
+    }));
+    setMsg(`Cleared fields for ${r.name}. Save the row or all changes to apply.`);
+  };
   const stepBalde = (r: LedgerRow, delta: number) => {
     if (!baldeProduct) return;
     try {
@@ -367,6 +381,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                         {markedChangeFor(r) ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}</button>
                     : a.unclassifiedOverpayment > 0 ? <strong>{money(a.unclassifiedOverpayment)} unclassified</strong> : <strong>—</strong>}</div>
                   <div><span>New balance</span><strong className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</strong></div>
+                  <button type="button" className="btn sec ledger-row-clear" aria-label={`Clear fields for ${r.name}`} disabled={pending} onClick={() => clearRow(r)}>Clear row</button>
                   <button className="btn ledger-row-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
                     {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
                   </button>
@@ -448,9 +463,12 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                       : account.unclassifiedOverpayment > 0 ? <span>{money(account.unclassifiedOverpayment)} unclassified</span> : '—'}
                   </td>
                   <td className={`ledger-table-money${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</td>
-                  <td><button type="button" className="btn ledger-table-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
-                    {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
-                  </button></td>
+                  <td><div className="ledger-table-actions">
+                    <button type="button" className="btn sec" aria-label={`Clear fields for ${r.name}`} disabled={pending} onClick={() => clearRow(r)}>Clear</button>
+                    <button type="button" className="btn ledger-table-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
+                      {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
+                    </button>
+                  </div></td>
                 </tr>
               );
             })}</tbody>
