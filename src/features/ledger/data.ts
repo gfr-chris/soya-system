@@ -1,5 +1,6 @@
 export type LedgerRow = {
   accountId: string;
+  customerId: string;
   name: string;
   opening: number;
   paid: number;
@@ -14,7 +15,7 @@ export async function loadLedger(sb: any) {
     sb.from('periods').select('*').eq('id', periodId).single(),
     sb.from('products').select('*').eq('active', true).order('sort_order'),
     sb.from('customer_period_accounts')
-      .select('id,opening_balance,customers(display_name,status),ledger_items(product_id,quantity,manual_amount,unit_price_snapshot),payments(amount_received)')
+      .select('id,customer_id,opening_balance,customers(display_name,status),ledger_items(product_id,quantity,manual_amount,unit_price_snapshot),payments(amount_received)')
       .eq('period_id', periodId),
   ]);
   if (periodError) throw new Error(periodError.message);
@@ -23,7 +24,7 @@ export async function loadLedger(sb: any) {
   const rows: LedgerRow[] = (accounts ?? [])
     .filter((a: any) => a.customers?.status === 'active')
     .map((a: any) => ({
-      accountId: a.id, name: a.customers.display_name, opening: Number(a.opening_balance),
+      accountId: a.id, customerId: a.customer_id, name: a.customers.display_name, opening: Number(a.opening_balance),
       paid: a.payments.reduce((s: number, p: any) => s + Number(p.amount_received), 0),
       items: Object.fromEntries(a.ledger_items.map((i: any) => [i.product_id, {
         value: Number(i.manual_amount ?? i.quantity), price: i.unit_price_snapshot === null ? null : Number(i.unit_price_snapshot) }])),
@@ -52,6 +53,7 @@ export async function loadHistoricalLedger(sb: any, periodId: string) {
       const recordedChange = account.payments.reduce((sum: number, payment: any) => sum + Number(payment.change_amount), 0);
       return {
         accountId: account.id,
+        customerId: account.customer_id,
         name: account.customers?.display_name ?? 'Customer no longer available',
         opening,
         paid,

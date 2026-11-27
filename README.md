@@ -20,6 +20,11 @@ Apply it after migrations `0001`–`0009` and before deploying the historical-le
 Full backup version 2 includes profile/role metadata but no Auth credentials. Restore is Owner-only and requires the
 backup's profile IDs to exist in the same Supabase Auth project.
 
+## Ledger display
+
+The ledger can switch between Cards and Table layouts, filter customers by name, and sort alphabetically or by a
+custom drag-and-drop order. Layout and custom ordering preferences are saved in the current browser only.
+
 ## Local checks
 
 ```sh
