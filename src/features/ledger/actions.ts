@@ -20,3 +20,28 @@ export async function saveEntries(entries: Array<{
     return { error: e instanceof Error ? e.message : 'Could not save ledger entries' };
   }
 }
+
+export async function saveHistoricalEntries(periodId: string, entries: Array<{
+  accountId: string;
+  values: Record<string, number>;
+  openingBalance?: number;
+  paymentTotal?: number;
+  markChange: boolean;
+}>): Promise<{ error?: string }> {
+  try {
+    const { sb } = await requireUser();
+    const { data: savedCount, error } = await sb.rpc('save_historical_ledger_entries', {
+      p_period_id: periodId,
+      p_entries: entries,
+    });
+    if (error) throw new Error(error.message);
+    if (savedCount !== entries.length) throw new Error('The saved entry count did not match the request');
+    revalidatePath('/periods');
+    revalidatePath('/ledger');
+    revalidatePath('/dashboard');
+    revalidatePath('/reports');
+    return {};
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : 'Could not save historical ledger entries' };
+  }
+}

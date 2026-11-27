@@ -4,7 +4,7 @@ import { signOut } from '@/features/auth/actions';
 
 const links: [string, string, boolean][] = [
   ['/dashboard', 'Dashboard', false], ['/ledger', 'Ledger', false], ['/customers', 'Customers', false], ['/inventory', 'Inventory', false],
-  ['/periods', 'Periods', true], ['/reports', 'Reports', true], ['/backup', 'Backup', true], ['/users', 'Users', true], ['/settings', 'Settings', true], ['/audit', 'Audit', true],
+  ['/periods', 'Periods', false], ['/reports', 'Reports', true], ['/backup', 'Backup', true], ['/users', 'Users', true], ['/settings', 'Settings', true], ['/audit', 'Audit', true],
 ];
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { profile } = await requireUser();

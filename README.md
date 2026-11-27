@@ -13,6 +13,9 @@ policies continue to restrict reads and writes by role. Batched ledger and produ
 `0008_batch_saves.sql`. The restore migrations add functions and do not alter or remove existing records. A backup
 restore intentionally replaces business data, so use only after validating the preview and confirmation. Migration
 `0009_editable_opening_balance.sql` enables staff, admin, and owner users to edit and audit open-period previous balances.
+`0010_historical_ledger_edits.sql` enables audited corrections to closed ledgers and propagates corrected balances
+through later periods, appending corrected snapshot revisions and updating the current open-period carry-forward.
+Apply it after migrations `0001`–`0009` and before deploying the historical-ledger UI.
 
 Full backup version 2 includes profile/role metadata but no Auth credentials. Restore is Owner-only and requires the
 backup's profile IDs to exist in the same Supabase Auth project.

@@ -3,11 +3,11 @@ import { useEffect, useMemo, useState, useTransition, type FormEvent } from 'rea
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveFormula } from '@/features/admin/actions';
-import { saveEntries } from './actions';
+import { saveEntries, saveHistoricalEntries } from './actions';
 import type { LedgerRow } from './data';
 
 type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 'manual_amount'; current_price: number | null };
-type D = { vals: Record<string, number>; payment: number; mark: boolean; opening?: number };
+type D = { vals: Record<string, number>; payment: number; paymentTotal?: number; mark: boolean; opening?: number };
 type Formula = { multiplier: number; adder: number };
 const labels: Record<string, string> = {
   cup_3oz: '3oz', cup_5oz: '5oz', cup_6oz: '6oz', cup_7oz: '7oz', cup_8oz: '8oz',
@@ -15,11 +15,14 @@ const labels: Record<string, string> = {
   bottle_soya: 'Bot. w/Soya', tabo: 'Tabo',
 };
 
-export default function LedgerGrid({ products, rows, formula, canEditFormula }: {
+export default function LedgerGrid({ products, rows, formula, canEditFormula, mode = 'current', periodId, showFormula = true }: {
   products: P[];
   rows: LedgerRow[];
   formula: Formula;
   canEditFormula: boolean;
+  mode?: 'current' | 'historical';
+  periodId?: string;
+  showFormula?: boolean;
 }) {
   const [d, setD] = useState<Record<string, D>>({});
   const [msg, setMsg] = useState('');
@@ -29,6 +32,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
   const [editingFormula, setEditingFormula] = useState(false);
   const [formulaMessage, setFormulaMessage] = useState('');
   const [pending, start] = useTransition();
+  const isHistorical = mode === 'historical';
   const dirty = Object.keys(d).length > 0;
 
   useEffect(() => {
@@ -43,8 +47,16 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
     return () => window.removeEventListener('beforeunload', h);
   }, [dirty]);
 
-  const edit = (r: LedgerRow, f: (x: D) => D) => setD((s) => ({ ...s, [r.accountId]: f(s[r.accountId] ?? { vals: {}, payment: 0, mark: false }) }));
+  const edit = (r: LedgerRow, f: (x: D) => D) => setD((s) => ({ ...s, [r.accountId]: f(s[r.accountId] ?? {
+    vals: {}, payment: 0, mark: isHistorical ? r.markedChange ?? false : false,
+  }) }));
   const val = (r: LedgerRow, p: P) => d[r.accountId]?.vals[p.id] ?? r.items[p.id]?.value ?? 0;
+  const paymentFor = (r: LedgerRow) => isHistorical
+    ? d[r.accountId]?.paymentTotal ?? r.paid
+    : r.paid + (d[r.accountId]?.payment ?? 0);
+  const markedChangeFor = (r: LedgerRow) => isHistorical
+    ? d[r.accountId]?.mark ?? r.markedChange ?? false
+    : d[r.accountId]?.mark ?? false;
   const baldeProduct = products.find((p) => p.code === 'balde');
   const otherProducts = products.filter((p) => p.code !== 'balde');
   const rowCharges = useMemo(() => new Map(rows.map((r) => [r.accountId, Math.round(products.reduce((sum, p) => {
@@ -54,8 +66,12 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
   }, 0) * 100) / 100])), [rows, products, d]);
   const visibleRows = rows.filter((r) => r.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const totalSales = rows.reduce((sum, r) => sum + (rowCharges.get(r.accountId) ?? 0), 0);
-  const totalPayments = rows.reduce((sum, r) => sum + r.paid + (d[r.accountId]?.payment ?? 0), 0);
+  const totalPayments = rows.reduce((sum, r) => sum + paymentFor(r), 0);
   const opening = (r: LedgerRow) => d[r.accountId]?.opening ?? r.opening;
+  const paymentTotalDraft = (r: LedgerRow, draft: D) => {
+    if (draft.paymentTotal !== undefined) return draft.paymentTotal;
+    return draft.mark !== (r.markedChange ?? false) ? r.paid : undefined;
+  };
   const totalPrevious = rows.reduce((sum, r) => sum + opening(r), 0);
   const totalBalde = baldeProduct ? rows.reduce((sum, r) => sum + val(r, baldeProduct), 0) : 0;
   const multiplierValue = Number(multiplierDraft);
@@ -66,12 +82,11 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
   const formulaDirty = multiplierDraft !== String(formula.multiplier) || adderDraft !== String(formula.adder);
   const soyaBeans = formulaPreviewValid ? totalBalde * multiplierValue + adderValue : null;
   const totalOutstanding = rows.reduce((sum, r) => {
-    const x = d[r.accountId];
     return sum + computeAccount({
       previousBalance: opening(r),
       charges: rowCharges.get(r.accountId) ?? 0,
-      payment: r.paid + (x?.payment ?? 0),
-      markedAsChange: x?.mark ?? false,
+      payment: paymentFor(r),
+      markedAsChange: markedChangeFor(r),
     }).newBalance;
   }, 0);
   const money = (amount: number) => peso(Math.round(amount * 100) / 100);
@@ -118,13 +133,23 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
     if (!x) return;
     setMsg(`Saving ${r.name}…`);
     start(async () => {
-      const res = await saveEntries([{
-        accountId: r.accountId,
-        values: x.vals,
-        payment: x.payment,
-        markChange: x.mark,
-        ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
-      }]);
+      const res = isHistorical
+        ? periodId
+          ? await saveHistoricalEntries(periodId, [{
+            accountId: r.accountId,
+            values: x.vals,
+            markChange: markedChangeFor(r),
+            ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
+            ...(paymentTotalDraft(r, x) !== undefined ? { paymentTotal: paymentTotalDraft(r, x) } : {}),
+          }])
+          : { error: 'The historical period is missing. Reload the page before saving.' }
+        : await saveEntries([{
+          accountId: r.accountId,
+          values: x.vals,
+          payment: x.payment,
+          markChange: x.mark,
+          ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
+        }]);
       if (res.error) return setMsg(res.error);
       setMsg(`Saved ${r.name} at ${new Date().toLocaleTimeString()}`);
       setD((s) => { const n = { ...s }; delete n[r.accountId]; return n; });
@@ -138,12 +163,31 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
       setMsg('A customer entry is no longer in this period. Reload the ledger before saving.');
       return;
     }
+    if (isHistorical && !periodId) {
+      setMsg('The historical period is missing. Reload the page before saving.');
+      return;
+    }
+    const historicalPeriodId = periodId;
     setMsg(`Saving ${entries.length} entries…`);
     start(async () => {
-      const result = await saveEntries(entries.map(([accountId, draft]) => ({
-        accountId, values: draft.vals, payment: draft.payment, markChange: draft.mark,
-        ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
-      })));
+      const historicalEntries = entries.map(([accountId, draft]) => {
+        const row = rows.find((item) => item.accountId === accountId);
+        return {
+          accountId,
+          values: draft.vals,
+          markChange: draft.mark,
+          ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
+          ...(row && paymentTotalDraft(row, draft) !== undefined
+            ? { paymentTotal: paymentTotalDraft(row, draft) }
+            : {}),
+        };
+      });
+      const result = isHistorical && historicalPeriodId
+        ? await saveHistoricalEntries(historicalPeriodId, historicalEntries)
+        : await saveEntries(entries.map(([accountId, draft]) => ({
+          accountId, values: draft.vals, payment: draft.payment, markChange: draft.mark,
+          ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
+        })));
       if (result.error) return setMsg(result.error);
       setD((current) => {
         const next = { ...current };
@@ -183,9 +227,14 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
             const x = d[r.accountId];
             const c = rowCharges.get(r.accountId) ?? 0;
             const previousBalance = opening(r);
-            const a = computeAccount({ previousBalance, charges: c, payment: r.paid + (x?.payment ?? 0), markedAsChange: x?.mark ?? false });
-            const paymentOverage = Math.max(a.potentialOverpayment - Math.max(r.paid - a.overallBalance, 0), 0);
+            const a = computeAccount({ previousBalance, charges: c, payment: paymentFor(r), markedAsChange: markedChangeFor(r) });
+            const paymentOverage = isHistorical
+              ? a.potentialOverpayment
+              : Math.max(a.potentialOverpayment - Math.max(r.paid - a.overallBalance, 0), 0);
             const balde = baldeProduct ? val(r, baldeProduct) : 0;
+            const baldeUnitPrice = baldeProduct
+              ? r.items[baldeProduct.id]?.price ?? baldeProduct.current_price
+              : null;
             return (
               <article className="ledger-customer-card" key={r.accountId}>
                 <header className="ledger-customer-heading">
@@ -206,7 +255,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
                 </header>
                 <div className="ledger-product-grid">
                   {baldeProduct && <div className="ledger-product-field">
-                    <span>Balde <small>{money(baldeProduct.current_price ?? 0)} / unit</small></span>
+                    <span>Balde <small>{money(baldeUnitPrice ?? 0)} / unit</small></span>
                     <span className="balde-input-wrap">
                       <input className="inp" type="number" min={0} step={0.25} inputMode="decimal"
                         aria-label={`Balde quantity for ${r.name}`} value={inputValue(balde)} disabled={pending}
@@ -231,18 +280,19 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
                 <footer className="ledger-customer-summary">
                   <div><span>Current sales</span><strong className="current-total">{money(c)}</strong></div>
                   <div><span>Overall balance</span><strong>{money(a.overallBalance)}</strong></div>
-                  <label className="ledger-payment-field"><span>Payment</span>
+                  <label className="ledger-payment-field"><span>{isHistorical ? 'Day payment total' : 'Payment'}</span>
                     <input className="inp" type="number" min={0} step={0.01} inputMode="decimal" placeholder="0"
-                      aria-label={`Payment for ${r.name}`} value={inputValue(x?.payment ?? 0)} disabled={pending}
+                      aria-label={`Payment for ${r.name}`}
+                      value={inputValue(isHistorical ? paymentFor(r) : x?.payment ?? 0)} disabled={pending}
                       onChange={(e) => {
                         const next = e.target.value === '' ? 0 : Number(e.target.value);
                         if (!Number.isFinite(next) || next < 0) return;
-                        edit(r, (s) => ({ ...s, payment: next }));
+                        edit(r, (s) => isHistorical ? ({ ...s, paymentTotal: next }) : ({ ...s, payment: next }));
                       }} />
                   </label>
-                  <div className="ledger-change-field"><span>Change</span>{paymentOverage > 0 && (x?.payment ?? 0) > 0
-                    ? <button className={`btn${x?.mark ? ' marked-change' : ' sec'}`} disabled={pending} onClick={() => edit(r, (s) => ({ ...s, mark: !s.mark }))}>
-                        {x?.mark ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}</button>
+                  <div className="ledger-change-field"><span>Change</span>{paymentOverage > 0 && (isHistorical ? paymentFor(r) > 0 : (x?.payment ?? 0) > 0)
+                    ? <button className={`btn${markedChangeFor(r) ? ' marked-change' : ' sec'}`} disabled={pending} onClick={() => edit(r, (s) => ({ ...s, mark: !s.mark }))}>
+                        {markedChangeFor(r) ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}</button>
                     : a.unclassifiedOverpayment > 0 ? <strong>{money(a.unclassifiedOverpayment)} unclassified</strong> : <strong>—</strong>}</div>
                   <div><span>New balance</span><strong className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</strong></div>
                   <button className="btn ledger-row-save" disabled={!x || pending} onClick={() => save(r)}>Save {pending ? '…' : ''}</button>
@@ -251,7 +301,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
           })}
           {visibleRows.length === 0 && <p className="empty-state">No customers match this search.</p>}
         </div>
-        <section className="soya-formula-card">
+        {showFormula && <section className="soya-formula-card">
           <div className="soya-formula">
             <span>Total Balde: <strong>{quantity(totalBalde)}</strong></span>
             <span className="formula-separator">|</span>
@@ -282,7 +332,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula }: 
               </span>
             )}
           </div>
-        </section>
+        </section>}
     </div>
   );
 }
