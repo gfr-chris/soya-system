@@ -1,5 +1,6 @@
 'use client';
 import { restorePeriodSnapshot } from './actions';
+import SubmitButton from '@/components/SubmitButton';
 
 export default function RestorePeriodForm({ snapshotId, sourceLabel }: { snapshotId: string; sourceLabel: string }) {
   const defaultLabel = `Restored — ${sourceLabel}`.slice(0, 120);
@@ -17,7 +18,7 @@ export default function RestorePeriodForm({ snapshotId, sourceLabel }: { snapsho
       <label className="field-label" htmlFor="restored-period-label">Name for restored period</label>
       <input id="restored-period-label" className="inp" name="label" maxLength={120} required defaultValue={defaultLabel} />
       <label className="check-line"><input type="checkbox" name="confirm" required /> I reviewed the snapshot and want to restore it</label>
-      <button className="btn btn-danger" type="submit">Restore snapshot</button>
+      <SubmitButton className="btn btn-danger" pendingText="Restoring…">Restore snapshot</SubmitButton>
     </form>
   );
 }

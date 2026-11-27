@@ -4,6 +4,7 @@ import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveFormula } from '@/features/admin/actions';
 import { saveEntries, saveHistoricalEntries } from './actions';
+import LoadingSpinner from '@/components/LoadingSpinner';
 import type { LedgerRow } from './data';
 import { moveCustomerInOrder, orderLedgerRows, type LedgerSortMode } from './order';
 
@@ -11,6 +12,7 @@ type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 
 type D = { vals: Record<string, number>; payment: number; paymentTotal?: number; mark: boolean; opening?: number };
 type Formula = { multiplier: number; adder: number };
 type LedgerView = 'cards' | 'table';
+type BusyAction = { kind: 'row'; accountId: string } | { kind: 'all' } | { kind: 'formula' } | null;
 const ledgerPreferencesKey = 'soya-ledger-preferences-v1';
 const labels: Record<string, string> = {
   cup_3oz: '3oz', cup_5oz: '5oz', cup_6oz: '6oz', cup_7oz: '7oz', cup_8oz: '8oz',
@@ -35,6 +37,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
   const [customOrder, setCustomOrder] = useState<string[]>([]);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [draggingCustomer, setDraggingCustomer] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const [multiplierDraft, setMultiplierDraft] = useState(String(formula.multiplier));
   const [adderDraft, setAdderDraft] = useState(String(formula.adder));
   const [editingFormula, setEditingFormula] = useState(false);
@@ -130,6 +133,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
     event.dataTransfer.setData('text/plain', customerId);
     setDraggingCustomer(customerId);
   };
+  const isSavingRow = (accountId: string) => busyAction?.kind === 'row' && busyAction.accountId === accountId;
   const rowOrderControls = (row: LedgerRow, index: number) => sortMode === 'custom' ? (
     <span className="ledger-order-controls">
       <button type="button" className="ledger-drag-handle" draggable
@@ -186,6 +190,7 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
     setFormulaMessage('Saving formula…');
+    setBusyAction({ kind: 'formula' });
     start(async () => {
       try {
         await saveFormula(formData);
@@ -193,6 +198,8 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
         setFormulaMessage('Formula saved');
       } catch (error) {
         setFormulaMessage(error instanceof Error ? error.message : 'Could not save formula');
+      } finally {
+        setBusyAction(null);
       }
     });
   };
@@ -208,27 +215,34 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
     const x = d[r.accountId];
     if (!x) return;
     setMsg(`Saving ${r.name}…`);
+    setBusyAction({ kind: 'row', accountId: r.accountId });
     start(async () => {
-      const res = isHistorical
-        ? periodId
-          ? await saveHistoricalEntries(periodId, [{
+      try {
+        const res = isHistorical
+          ? periodId
+            ? await saveHistoricalEntries(periodId, [{
+              accountId: r.accountId,
+              values: x.vals,
+              markChange: markedChangeFor(r),
+              ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
+              ...(paymentTotalDraft(r, x) !== undefined ? { paymentTotal: paymentTotalDraft(r, x) } : {}),
+            }])
+            : { error: 'The historical period is missing. Reload the page before saving.' }
+          : await saveEntries([{
             accountId: r.accountId,
             values: x.vals,
-            markChange: markedChangeFor(r),
+            payment: x.payment,
+            markChange: x.mark,
             ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
-            ...(paymentTotalDraft(r, x) !== undefined ? { paymentTotal: paymentTotalDraft(r, x) } : {}),
-          }])
-          : { error: 'The historical period is missing. Reload the page before saving.' }
-        : await saveEntries([{
-          accountId: r.accountId,
-          values: x.vals,
-          payment: x.payment,
-          markChange: x.mark,
-          ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
-        }]);
-      if (res.error) return setMsg(res.error);
-      setMsg(`Saved ${r.name} at ${new Date().toLocaleTimeString()}`);
-      setD((s) => { const n = { ...s }; delete n[r.accountId]; return n; });
+          }]);
+        if (res.error) return setMsg(res.error);
+        setMsg(`Saved ${r.name} at ${new Date().toLocaleTimeString()}`);
+        setD((s) => { const n = { ...s }; delete n[r.accountId]; return n; });
+      } catch (error) {
+        setMsg(error instanceof Error ? error.message : 'Could not save ledger entry');
+      } finally {
+        setBusyAction(null);
+      }
     });
   };
 
@@ -245,32 +259,39 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
     }
     const historicalPeriodId = periodId;
     setMsg(`Saving ${entries.length} entries…`);
+    setBusyAction({ kind: 'all' });
     start(async () => {
-      const historicalEntries = entries.map(([accountId, draft]) => {
-        const row = rows.find((item) => item.accountId === accountId);
-        return {
-          accountId,
-          values: draft.vals,
-          markChange: draft.mark,
-          ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
-          ...(row && paymentTotalDraft(row, draft) !== undefined
-            ? { paymentTotal: paymentTotalDraft(row, draft) }
-            : {}),
-        };
-      });
-      const result = isHistorical && historicalPeriodId
-        ? await saveHistoricalEntries(historicalPeriodId, historicalEntries)
-        : await saveEntries(entries.map(([accountId, draft]) => ({
-          accountId, values: draft.vals, payment: draft.payment, markChange: draft.mark,
-          ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
-        })));
-      if (result.error) return setMsg(result.error);
-      setD((current) => {
-        const next = { ...current };
-        entries.forEach(([accountId]) => delete next[accountId]);
-        return next;
-      });
-      setMsg(`Saved ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`);
+      try {
+        const historicalEntries = entries.map(([accountId, draft]) => {
+          const row = rows.find((item) => item.accountId === accountId);
+          return {
+            accountId,
+            values: draft.vals,
+            markChange: draft.mark,
+            ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
+            ...(row && paymentTotalDraft(row, draft) !== undefined
+              ? { paymentTotal: paymentTotalDraft(row, draft) }
+              : {}),
+          };
+        });
+        const result = isHistorical && historicalPeriodId
+          ? await saveHistoricalEntries(historicalPeriodId, historicalEntries)
+          : await saveEntries(entries.map(([accountId, draft]) => ({
+            accountId, values: draft.vals, payment: draft.payment, markChange: draft.mark,
+            ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
+          })));
+        if (result.error) return setMsg(result.error);
+        setD((current) => {
+          const next = { ...current };
+          entries.forEach(([accountId]) => delete next[accountId]);
+          return next;
+        });
+        setMsg(`Saved ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`);
+      } catch (error) {
+        setMsg(error instanceof Error ? error.message : 'Could not save ledger entries');
+      } finally {
+        setBusyAction(null);
+      }
     });
   };
 
@@ -306,8 +327,8 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
           <p className={`save-status${dirty ? ' is-dirty' : ''}`} role="status">
             {dirty ? '● Unsaved changes' : '✓ All changes saved'} {msg && <span>{msg}</span>}
           </p>
-          <button type="button" className="btn" disabled={!dirty || pending} onClick={saveAll}>
-            {pending ? 'Saving…' : 'Save changes'}
+          <button type="button" className="btn" disabled={!dirty || pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={saveAll}>
+            {busyAction?.kind === 'all' && <LoadingSpinner />}{busyAction?.kind === 'all' ? 'Saving…' : 'Save changes'}
           </button>
         </div>
       </div>
@@ -390,7 +411,10 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
                         {markedChangeFor(r) ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}</button>
                     : a.unclassifiedOverpayment > 0 ? <strong>{money(a.unclassifiedOverpayment)} unclassified</strong> : <strong>—</strong>}</div>
                   <div><span>New balance</span><strong className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</strong></div>
-                  <button className="btn ledger-row-save" disabled={!x || pending} onClick={() => save(r)}>Save {pending ? '…' : ''}</button>
+                  <button className="btn ledger-row-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
+                    {isSavingRow(r.accountId) && <LoadingSpinner />}
+                    {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
+                  </button>
                 </footer>
               </article>);
           })}
@@ -469,7 +493,10 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
                       : account.unclassifiedOverpayment > 0 ? <span>{money(account.unclassifiedOverpayment)} unclassified</span> : '—'}
                   </td>
                   <td className={`ledger-table-money${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</td>
-                  <td><button type="button" className="btn ledger-table-save" disabled={!x || pending} onClick={() => save(r)}>Save</button></td>
+                  <td><button type="button" className="btn ledger-table-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
+                    {isSavingRow(r.accountId) && <LoadingSpinner />}
+                    {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
+                  </button></td>
                 </tr>
               );
             })}</tbody>
@@ -492,8 +519,8 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
                   onChange={(e) => setAdderDraft(e.target.value)} />
                 <span>=</span>
                 <strong className="formula-result">{soyaBeans === null ? '—' : quantity(soyaBeans)}</strong>
-                <button className="btn" type="submit" disabled={!formulaDirty || !formulaPreviewValid || pending}>
-                  {pending ? 'Saving…' : 'Save formula'}
+                <button className="btn" type="submit" disabled={!formulaDirty || !formulaPreviewValid || pending} aria-busy={busyAction?.kind === 'formula' || undefined}>
+                  {busyAction?.kind === 'formula' && <LoadingSpinner />}{busyAction?.kind === 'formula' ? 'Saving…' : 'Save formula'}
                 </button>
                 <button className="btn sec" type="button" disabled={pending} onClick={cancelFormulaEdit}>Cancel</button>
                 {formulaMessage && <span role="status">{formulaMessage}</span>}

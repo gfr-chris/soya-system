@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { requireUser } from '@/lib/auth';
 import { signOut } from '@/features/auth/actions';
+import SubmitButton from '@/components/SubmitButton';
 
 const links: [string, string, boolean][] = [
   ['/dashboard', 'Dashboard', false], ['/ledger', 'Ledger', false], ['/customers', 'Customers', false], ['/inventory', 'Inventory', false],
@@ -20,7 +21,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </nav>
         <div className="account-area">
           <span className="user-chip">{profile.display_name} <b>{profile.role}</b></span>
-          <form action={signOut}><button className="btn sec">Sign out</button></form>
+          <form action={signOut}><SubmitButton className="btn sec" pendingText="Signing out…">Sign out</SubmitButton></form>
         </div>
       </header>
       <main className="main-content">{children}</main>

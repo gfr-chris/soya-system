@@ -5,6 +5,7 @@ import RestorePeriodForm from '@/features/admin/RestorePeriodForm';
 import LedgerGrid from '@/features/ledger/LedgerGrid';
 import { loadHistoricalLedger } from '@/features/ledger/data';
 import { peso } from '@/lib/format';
+import SubmitButton from '@/components/SubmitButton';
 
 export default async function Periods({ searchParams }: { searchParams: Promise<{ snapshot?: string }> }) {
   const { sb, profile } = await requireUser();
@@ -59,7 +60,7 @@ export default async function Periods({ searchParams }: { searchParams: Promise<
         </div>
         <input className="inp" name="label" maxLength={120} placeholder="Next period label" disabled={!open} />
         <label className="check-line"><input type="checkbox" name="confirm" required disabled={!open} /> I reviewed the current period and want to close it</label>
-        <button className="btn" disabled={!open}>Close period</button>
+        <SubmitButton disabled={!open} pendingText="Closing period…">Close period</SubmitButton>
       </form>}
       <section className="card">
         <div className="section-heading">

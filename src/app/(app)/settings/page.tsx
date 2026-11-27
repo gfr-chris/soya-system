@@ -1,5 +1,6 @@
 import { requireUser } from '@/lib/auth';
 import { savePrices, saveFormula } from '@/features/admin/actions';
+import SubmitButton from '@/components/SubmitButton';
 
 export default async function Settings() {
   const { sb } = await requireUser('admin');
@@ -15,11 +16,11 @@ export default async function Settings() {
             {p.pricing_mode === 'unit_price' ? <input className="inp w-24" type="number" min={0} step="0.01" name={`price_${p.id}`} defaultValue={p.current_price ?? 0} aria-label={`${p.name} price`} /> : <em className="text-sm opacity-70">manual ₱ amount</em>}
             {p.stock_tracked && <input className="inp w-24" type="number" min={0} name={`thr_${p.id}`} defaultValue={p.reorder_threshold ?? 0} aria-label={`${p.name} threshold`} />}
           </div>))}
-        <button className="btn">Save prices</button>
+        <SubmitButton pendingText="Saving…">Save prices</SubmitButton>
       </form>
       <form action={saveFormula} className="card flex items-center gap-2">
         <span>Soya bean = Σ Balde ×</span><input className="inp w-20" name="multiplier" type="number" min={0} step="any" required defaultValue={fm.multiplier} aria-label="Soya bean multiplier" />
-        <span>+</span><input className="inp w-20" name="adder" type="number" min={0} step="any" required defaultValue={fm.adder} aria-label="Soya bean adder" /><button className="btn">Save</button>
+        <span>+</span><input className="inp w-20" name="adder" type="number" min={0} step="any" required defaultValue={fm.adder} aria-label="Soya bean adder" /><SubmitButton pendingText="Saving…">Save</SubmitButton>
       </form>
     </div>
   );
