@@ -1,8 +1,7 @@
 'use client';
-import { useEffect, useMemo, useState, useTransition, type DragEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, useTransition, type DragEvent } from 'react';
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
-import { saveFormula } from '@/features/admin/actions';
 import { saveEntries, saveHistoricalEntries } from './actions';
 import LoadingSpinner from '@/components/LoadingSpinner';
 import type { LedgerRow } from './data';
@@ -12,7 +11,7 @@ type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 
 type D = { vals: Record<string, number>; payment: number; paymentTotal?: number; mark: boolean; opening?: number };
 type Formula = { multiplier: number; adder: number };
 type LedgerView = 'cards' | 'table';
-type BusyAction = { kind: 'row'; accountId: string } | { kind: 'all' } | { kind: 'formula' } | null;
+type BusyAction = { kind: 'row'; accountId: string } | { kind: 'all' } | null;
 const ledgerPreferencesKey = 'soya-ledger-preferences-v1';
 const labels: Record<string, string> = {
   cup_3oz: '3oz', cup_5oz: '5oz', cup_6oz: '6oz', cup_7oz: '7oz', cup_8oz: '8oz',
@@ -20,11 +19,10 @@ const labels: Record<string, string> = {
   bottle_soya: 'Bot. w/Soya', tabo: 'Tabo',
 };
 
-export default function LedgerGrid({ products, rows, formula, canEditFormula, mode = 'current', periodId, showFormula = true }: {
+export default function LedgerGrid({ products, rows, formula, mode = 'current', periodId, showFormula = true }: {
   products: P[];
   rows: LedgerRow[];
   formula: Formula;
-  canEditFormula: boolean;
   mode?: 'current' | 'historical';
   periodId?: string;
   showFormula?: boolean;
@@ -38,10 +36,6 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [draggingCustomer, setDraggingCustomer] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
-  const [multiplierDraft, setMultiplierDraft] = useState(String(formula.multiplier));
-  const [adderDraft, setAdderDraft] = useState(String(formula.adder));
-  const [editingFormula, setEditingFormula] = useState(false);
-  const [formulaMessage, setFormulaMessage] = useState('');
   const [pending, start] = useTransition();
   const isHistorical = mode === 'historical';
   const dirty = Object.keys(d).length > 0;
@@ -76,11 +70,6 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
       setMsg(error instanceof Error ? `Could not save ledger preferences: ${error.message}` : 'Could not save ledger preferences');
     }
   }, [preferencesLoaded, view, sortMode, customOrder]);
-
-  useEffect(() => {
-    setMultiplierDraft(String(formula.multiplier));
-    setAdderDraft(String(formula.adder));
-  }, [formula.multiplier, formula.adder]);
 
   useEffect(() => { // warn before leaving with unsaved edits
     if (!dirty) return;
@@ -154,13 +143,6 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
   ) : null;
   const totalPrevious = rows.reduce((sum, r) => sum + opening(r), 0);
   const totalBalde = baldeProduct ? rows.reduce((sum, r) => sum + val(r, baldeProduct), 0) : 0;
-  const multiplierValue = Number(multiplierDraft);
-  const adderValue = Number(adderDraft);
-  const formulaPreviewValid = multiplierDraft.trim() !== '' && adderDraft.trim() !== ''
-    && Number.isFinite(multiplierValue) && multiplierValue >= 0
-    && Number.isFinite(adderValue) && adderValue >= 0;
-  const formulaDirty = multiplierDraft !== String(formula.multiplier) || adderDraft !== String(formula.adder);
-  const soyaBeans = formulaPreviewValid ? totalBalde * multiplierValue + adderValue : null;
   const totalOutstanding = rows.reduce((sum, r) => {
     return sum + computeAccount({
       previousBalance: opening(r),
@@ -184,31 +166,6 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
     } catch (error) {
       setMsg(error instanceof Error ? error.message : 'Invalid Balde adjustment');
     }
-  };
-
-  const submitFormula = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    setFormulaMessage('Saving formula…');
-    setBusyAction({ kind: 'formula' });
-    start(async () => {
-      try {
-        await saveFormula(formData);
-        setEditingFormula(false);
-        setFormulaMessage('Formula saved');
-      } catch (error) {
-        setFormulaMessage(error instanceof Error ? error.message : 'Could not save formula');
-      } finally {
-        setBusyAction(null);
-      }
-    });
-  };
-
-  const cancelFormulaEdit = () => {
-    setMultiplierDraft(String(formula.multiplier));
-    setAdderDraft(String(formula.adder));
-    setFormulaMessage('');
-    setEditingFormula(false);
   };
 
   const save = (r: LedgerRow) => {
@@ -504,37 +461,15 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
         </div>
       )}
       {showFormula && <section className="soya-formula-card">
-          <div className="soya-formula">
-            <span>Total Balde: <strong>{quantity(totalBalde)}</strong></span>
-            <span className="formula-separator">|</span>
-            {canEditFormula && editingFormula ? (
-              <form onSubmit={submitFormula} className="soya-formula-editor">
-                <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> ×</span>
-                <input className="inp formula-input" type="number" min={0} step="any" required name="multiplier"
-                  aria-label="Soya bean multiplier" value={multiplierDraft}
-                  onChange={(e) => setMultiplierDraft(e.target.value)} />
-                <span>) +</span>
-                <input className="inp formula-input" type="number" min={0} step="any" required name="adder"
-                  aria-label="Soya bean adder" value={adderDraft}
-                  onChange={(e) => setAdderDraft(e.target.value)} />
-                <span>=</span>
-                <strong className="formula-result">{soyaBeans === null ? '—' : quantity(soyaBeans)}</strong>
-                <button className="btn" type="submit" disabled={!formulaDirty || !formulaPreviewValid || pending} aria-busy={busyAction?.kind === 'formula' || undefined}>
-                  {busyAction?.kind === 'formula' && <LoadingSpinner />}{busyAction?.kind === 'formula' ? 'Saving…' : 'Save formula'}
-                </button>
-                <button className="btn sec" type="button" disabled={pending} onClick={cancelFormulaEdit}>Cancel</button>
-                {formulaMessage && <span role="status">{formulaMessage}</span>}
-              </form>
-            ) : (
-              <span>Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} = <strong className="formula-result">{quantity(formula.multiplier * totalBalde + formula.adder)}</strong>
-                {canEditFormula && <button className="btn sec formula-edit-button" type="button" aria-label="Edit Soya bean formula" title="Edit Soya bean formula" disabled={pending} onClick={() => { setFormulaMessage(''); setEditingFormula(true); }}>
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L6 12l-3 1 1-3 7.5-7.5Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /><path d="m10.5 3.5 2 2" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
-                </button>}
-                {formulaMessage && <span className="formula-message" role="status">{formulaMessage}</span>}
-              </span>
-            )}
-          </div>
-        </section>}
+        <div className="soya-formula">
+          <span>Total Balde: <strong>{quantity(totalBalde)}</strong></span>
+          <span className="formula-separator">|</span>
+          <span>
+            Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} =
+            {' '}<strong className="formula-result">{quantity(formula.multiplier * totalBalde + formula.adder)}</strong>
+          </span>
+        </div>
+      </section>}
     </div>
   );
 }

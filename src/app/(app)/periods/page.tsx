@@ -105,7 +105,6 @@ export default async function Periods({ searchParams }: { searchParams: Promise<
               products={historicalLedger.products}
               rows={historicalLedger.rows}
               formula={{ multiplier: 1, adder: 0 }}
-              canEditFormula={false}
               showFormula={false}
             />
           ) : <p className="form-message" role="alert">This period is no longer available for historical editing.</p>}
