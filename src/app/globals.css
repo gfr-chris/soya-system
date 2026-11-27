@@ -179,6 +179,12 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-reference .ledger-toolbar { min-height: 30px; gap: 10px; }
 .ledger-reference .search-field { width: min(100%, 300px); }
 .ledger-reference .search-field .inp { min-height: 36px; padding: 6px 10px; font-size: .85rem; }
+.ledger-filter-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.ledger-sort-control { display: inline-flex; align-items: center; gap: 7px; color: var(--mid); font-size: .7rem; white-space: nowrap; }
+.ledger-sort-control .inp { width: auto; min-height: 36px; padding: 6px 9px; font-size: .78rem; }
+.ledger-view-toggle { display: inline-flex; gap: 4px; }
+.ledger-view-toggle .btn { min-height: 36px; padding: 6px 10px; }
+.ledger-view-toggle .btn.is-selected { border-color: rgba(0,201,160,.45); color: var(--teal); background: rgba(0,201,160,.1); }
 .ledger-reference .save-status { font: .7rem var(--mono); }
 .ledger-actions,.ledger-save-actions { display: flex; align-items: center; gap: 8px; }
 .ledger-actions .btn,.ledger-save-actions .btn { min-height: 29px; padding: 5px 11px; font-size: .62rem; }
@@ -192,7 +198,19 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding-bottom: 10px; border-bottom: 1px solid var(--line);
 }
-.ledger-customer-heading h2 { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 1.05rem; }
+.ledger-customer-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ledger-customer-title h2 { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 1.05rem; }
+.ledger-order-controls { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 3px; }
+.ledger-drag-handle,.ledger-order-step {
+  display: inline-grid; place-items: center; width: 25px; height: 27px; padding: 0;
+  border: 1px solid var(--rim); border-radius: 5px; background: var(--lift); color: var(--mid);
+  font: 600 .85rem var(--mono); cursor: pointer;
+}
+.ledger-drag-handle { cursor: grab; }
+.ledger-drag-handle svg { width: 14px; height: 14px; fill: currentColor; }
+.ledger-drag-handle:active { cursor: grabbing; }
+.ledger-order-step:disabled,.ledger-drag-handle:disabled { opacity: .35; cursor: not-allowed; }
+.ledger-customer-card.is-dragging,.ledger-grid-table tr.is-dragging { opacity: .45; }
 .ledger-opening-field,.ledger-product-field,.ledger-payment-field { display: grid; gap: 5px; }
 .ledger-opening-field { grid-template-columns: auto minmax(110px, 160px); align-items: center; gap: 10px; color: var(--blue); font-size: .8rem; }
 .ledger-money-input { position: relative; }
@@ -229,6 +247,24 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-customer-summary .btn { min-height: 36px; padding: 7px 16px; font-size: .78rem; }
 .ledger-row-save { margin-left: auto; }
 .ledger-customer-card .inp:disabled { opacity: .65; }
+.ledger-table-scroll { width: 100%; overflow: auto; border: 1px solid var(--line); border-radius: 9px; background: rgba(17,19,24,.82); }
+.ledger-grid-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: .75rem; }
+.ledger-grid-table th,.ledger-grid-table td {
+  min-width: 86px; padding: 7px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap;
+}
+.ledger-grid-table thead th {
+  position: sticky; top: 0; z-index: 1; background: #171a21; color: var(--mid);
+  font-size: .62rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+}
+.ledger-grid-table tr > :first-child { position: sticky; left: 0; z-index: 2; background: #15181e; }
+.ledger-grid-table thead th:first-child { z-index: 3; background: #171a21; }
+.ledger-grid-table tbody tr:hover { background: rgba(255,255,255,.025); }
+.ledger-grid-table tbody th { color: var(--text); font-weight: 600; }
+.ledger-table-customer { display: flex; align-items: center; gap: 7px; min-width: 165px; }
+.ledger-table-input { width: 82px; min-height: 36px; padding: 6px; text-align: center; font: .82rem var(--mono); }
+.ledger-table-money { text-align: right !important; font: 600 .82rem var(--mono); }
+.ledger-table-save { min-height: 32px; padding: 5px 9px; font-size: .68rem; }
+.ledger-grid-table .balance-owed { color: var(--red); }
 .soya-formula-card { padding: 11px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--deep); }
 .soya-formula { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--text); font-size: .78rem; }
 .soya-formula strong { color: var(--teal); font-family: var(--mono); }
@@ -275,6 +311,10 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .save-status { min-height: 18px; }
   .ledger-reference .ledger-toolbar { align-items: flex-start; }
   .ledger-reference .search-field { width: 100%; }
+  .ledger-filter-controls { width: 100%; }
+  .ledger-sort-control { flex: 1 1 auto; }
+  .ledger-sort-control .inp { flex: 1; min-width: 0; }
+  .ledger-view-toggle { margin-left: auto; }
   .ledger-save-actions { width: 100%; justify-content: space-between; }
   .ledger-actions .btn { min-height: 27px; padding: 4px 9px; }
   .ledger-stats > div { gap: 6px; padding: 0 10px; }
@@ -282,6 +322,7 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .ledger-stats strong { font-size: .68rem; }
   .ledger-customer-card { padding: 10px; }
   .ledger-customer-heading { align-items: flex-start; flex-direction: column; }
+  .ledger-customer-title { max-width: 100%; }
   .ledger-opening-field { width: 100%; grid-template-columns: minmax(110px, 1fr) minmax(120px, 180px); }
   .ledger-product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .ledger-product-field > .inp,.ledger-payment-field > .inp,.ledger-opening-field .inp { font-size: 16px; }
@@ -289,6 +330,9 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .ledger-row-save { width: 100%; margin: 0; grid-column: 1 / -1; }
   .ledger-payment-field { width: 100%; }
   .ledger-change-field { min-width: 0; }
+  .ledger-grid-table th,.ledger-grid-table td { min-width: 76px; padding: 6px; }
+  .ledger-table-customer { min-width: 150px; }
+  .ledger-table-input { width: 74px; min-height: 40px; font-size: 16px; }
   .soya-formula-card { padding: 10px; }
   .soya-formula { justify-content: flex-start; font-size: .78rem; }
   .soya-formula-editor { gap: 6px; }

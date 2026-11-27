@@ -1,14 +1,17 @@
 'use client';
-import { useEffect, useMemo, useState, useTransition, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, useTransition, type DragEvent, type FormEvent } from 'react';
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveFormula } from '@/features/admin/actions';
 import { saveEntries, saveHistoricalEntries } from './actions';
 import type { LedgerRow } from './data';
+import { moveCustomerInOrder, orderLedgerRows, type LedgerSortMode } from './order';
 
 type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 'manual_amount'; current_price: number | null };
 type D = { vals: Record<string, number>; payment: number; paymentTotal?: number; mark: boolean; opening?: number };
 type Formula = { multiplier: number; adder: number };
+type LedgerView = 'cards' | 'table';
+const ledgerPreferencesKey = 'soya-ledger-preferences-v1';
 const labels: Record<string, string> = {
   cup_3oz: '3oz', cup_5oz: '5oz', cup_6oz: '6oz', cup_7oz: '7oz', cup_8oz: '8oz',
   cup_10oz: '10oz', sago: 'Sago', sugar: 'Sugar', bottle: 'Bottle',
@@ -27,6 +30,11 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
   const [d, setD] = useState<Record<string, D>>({});
   const [msg, setMsg] = useState('');
   const [query, setQuery] = useState('');
+  const [view, setView] = useState<LedgerView>('cards');
+  const [sortMode, setSortMode] = useState<LedgerSortMode>('name');
+  const [customOrder, setCustomOrder] = useState<string[]>([]);
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const [draggingCustomer, setDraggingCustomer] = useState<string | null>(null);
   const [multiplierDraft, setMultiplierDraft] = useState(String(formula.multiplier));
   const [adderDraft, setAdderDraft] = useState(String(formula.adder));
   const [editingFormula, setEditingFormula] = useState(false);
@@ -34,6 +42,37 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
   const [pending, start] = useTransition();
   const isHistorical = mode === 'historical';
   const dirty = Object.keys(d).length > 0;
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(ledgerPreferencesKey);
+      if (saved) {
+        const preferences: unknown = JSON.parse(saved);
+        if (typeof preferences !== 'object' || preferences === null || Array.isArray(preferences)) {
+          throw new Error('Saved ledger preferences have an invalid format');
+        }
+        const value = preferences as Record<string, unknown>;
+        if (value.view === 'cards' || value.view === 'table') setView(value.view);
+        if (value.sortMode === 'name' || value.sortMode === 'custom') setSortMode(value.sortMode);
+        if (Array.isArray(value.customOrder) && value.customOrder.every((id) => typeof id === 'string')) {
+          setCustomOrder(value.customOrder);
+        }
+      }
+    } catch (error) {
+      setMsg(error instanceof Error ? `Could not load saved ledger preferences: ${error.message}` : 'Could not load saved ledger preferences');
+    } finally {
+      setPreferencesLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    try {
+      window.localStorage.setItem(ledgerPreferencesKey, JSON.stringify({ view, sortMode, customOrder }));
+    } catch (error) {
+      setMsg(error instanceof Error ? `Could not save ledger preferences: ${error.message}` : 'Could not save ledger preferences');
+    }
+  }, [preferencesLoaded, view, sortMode, customOrder]);
 
   useEffect(() => {
     setMultiplierDraft(String(formula.multiplier));
@@ -64,7 +103,8 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
     const price = r.items[p.id]?.price ?? Number(p.current_price);
     return sum + (p.pricing_mode === 'manual_amount' ? lineAmount({ mode: 'manual_amount', amount: v }) : lineAmount({ mode: 'unit_price', quantity: v, unitPrice: price ?? 0 }));
   }, 0) * 100) / 100])), [rows, products, d]);
-  const visibleRows = rows.filter((r) => r.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const orderedRows = useMemo(() => orderLedgerRows(rows, sortMode, customOrder), [rows, sortMode, customOrder]);
+  const visibleRows = orderedRows.filter((r) => r.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const totalSales = rows.reduce((sum, r) => sum + (rowCharges.get(r.accountId) ?? 0), 0);
   const totalPayments = rows.reduce((sum, r) => sum + paymentFor(r), 0);
   const opening = (r: LedgerRow) => d[r.accountId]?.opening ?? r.opening;
@@ -72,6 +112,42 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
     if (draft.paymentTotal !== undefined) return draft.paymentTotal;
     return draft.mark !== (r.markedChange ?? false) ? r.paid : undefined;
   };
+  const moveCustomer = (customerId: string, targetId?: string, after = false) => {
+    if (!targetId) return;
+    const nextOrder = moveCustomerInOrder(orderedRows.map((row) => row.customerId), customerId, targetId, after);
+    if (!nextOrder) return;
+    const activeIds = new Set(nextOrder);
+    setCustomOrder([...nextOrder, ...customOrder.filter((id) => !activeIds.has(id))]);
+  };
+  const handleDrop = (event: DragEvent<HTMLElement>, targetId: string) => {
+    event.preventDefault();
+    const sourceId = event.dataTransfer.getData('text/plain') || draggingCustomer;
+    if (sourceId) moveCustomer(sourceId, targetId);
+    setDraggingCustomer(null);
+  };
+  const handleDragStart = (event: DragEvent<HTMLButtonElement>, customerId: string) => {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', customerId);
+    setDraggingCustomer(customerId);
+  };
+  const rowOrderControls = (row: LedgerRow, index: number) => sortMode === 'custom' ? (
+    <span className="ledger-order-controls">
+      <button type="button" className="ledger-drag-handle" draggable
+        aria-label={`Drag to reorder ${row.name}`} title="Drag to reorder"
+        onDragStart={(event) => handleDragStart(event, row.customerId)}
+        onDragEnd={() => setDraggingCustomer(null)}>
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="5" cy="3" r="1" /><circle cx="11" cy="3" r="1" />
+          <circle cx="5" cy="8" r="1" /><circle cx="11" cy="8" r="1" />
+          <circle cx="5" cy="13" r="1" /><circle cx="11" cy="13" r="1" />
+        </svg>
+      </button>
+      <button type="button" className="ledger-order-step" aria-label={`Move ${row.name} up`} disabled={index === 0}
+        onClick={() => moveCustomer(row.customerId, visibleRows[index - 1]?.customerId, false)}>↑</button>
+      <button type="button" className="ledger-order-step" aria-label={`Move ${row.name} down`} disabled={index === visibleRows.length - 1}
+        onClick={() => moveCustomer(row.customerId, visibleRows[index + 1]?.customerId, true)}>↓</button>
+    </span>
+  ) : null;
   const totalPrevious = rows.reduce((sum, r) => sum + opening(r), 0);
   const totalBalde = baldeProduct ? rows.reduce((sum, r) => sum + val(r, baldeProduct), 0) : 0;
   const multiplierValue = Number(multiplierDraft);
@@ -209,10 +285,23 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
         <div><span>Grand total</span><strong>{money(totalPrevious + totalSales)}</strong></div>
       </section>
       <div className="ledger-toolbar">
-        <label className="search-field">
-          <span className="sr-only">Filter customers</span>
-          <input className="inp" type="search" placeholder="Filter by customer name…" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </label>
+        <div className="ledger-filter-controls">
+          <label className="search-field">
+            <span className="sr-only">Filter customers by name</span>
+            <input className="inp" type="search" placeholder="Filter by customer name…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </label>
+          <label className="ledger-sort-control">
+            <span>Order</span>
+            <select className="inp" value={sortMode} onChange={(event) => setSortMode(event.target.value === 'custom' ? 'custom' : 'name')}>
+              <option value="name">Name A–Z</option>
+              <option value="custom">Custom (drag to arrange)</option>
+            </select>
+          </label>
+          <div className="ledger-view-toggle" role="group" aria-label="Ledger layout">
+            <button type="button" className={`btn sec${view === 'cards' ? ' is-selected' : ''}`} aria-pressed={view === 'cards'} onClick={() => setView('cards')}>Cards</button>
+            <button type="button" className={`btn sec${view === 'table' ? ' is-selected' : ''}`} aria-pressed={view === 'table'} onClick={() => setView('table')}>Table</button>
+          </div>
+        </div>
         <div className="ledger-save-actions">
           <p className={`save-status${dirty ? ' is-dirty' : ''}`} role="status">
             {dirty ? '● Unsaved changes' : '✓ All changes saved'} {msg && <span>{msg}</span>}
@@ -222,8 +311,9 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
           </button>
         </div>
       </div>
-      <div className="ledger-customer-list">
-        {visibleRows.map((r) => {
+      {visibleRows.length === 0 ? <p className="empty-state">No customers match this search.</p> : view === 'cards' ? (
+        <div className="ledger-customer-list">
+          {visibleRows.map((r, index) => {
             const x = d[r.accountId];
             const c = rowCharges.get(r.accountId) ?? 0;
             const previousBalance = opening(r);
@@ -236,9 +326,14 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
               ? r.items[baldeProduct.id]?.price ?? baldeProduct.current_price
               : null;
             return (
-              <article className="ledger-customer-card" key={r.accountId}>
+              <article
+                className={`ledger-customer-card${draggingCustomer === r.customerId ? ' is-dragging' : ''}`}
+                key={r.accountId}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => handleDrop(event, r.customerId)}
+              >
                 <header className="ledger-customer-heading">
-                  <h2>{r.name}</h2>
+                  <div className="ledger-customer-title">{rowOrderControls(r, index)}<h2>{r.name}</h2></div>
                   <label className="ledger-opening-field">
                     <span>Previous balance</span>
                     <span className="ledger-money-input">
@@ -299,9 +394,89 @@ export default function LedgerGrid({ products, rows, formula, canEditFormula, mo
                 </footer>
               </article>);
           })}
-          {visibleRows.length === 0 && <p className="empty-state">No customers match this search.</p>}
         </div>
-        {showFormula && <section className="soya-formula-card">
+      ) : (
+        <div className="ledger-table-scroll">
+          <table className="ledger-grid-table">
+            <thead><tr>
+              <th>Customer</th>
+              {products.map((product) => <th key={product.id}>{labels[product.code] ?? product.name}</th>)}
+              <th>Current sales</th><th>Previous balance</th><th>Overall balance</th>
+              <th>{isHistorical ? 'Day payment total' : 'Payment'}</th><th>Change</th><th>New balance</th><th />
+            </tr></thead>
+            <tbody>{visibleRows.map((r, index) => {
+              const x = d[r.accountId];
+              const charges = rowCharges.get(r.accountId) ?? 0;
+              const account = computeAccount({
+                previousBalance: opening(r),
+                charges,
+                payment: paymentFor(r),
+                markedAsChange: markedChangeFor(r),
+              });
+              const paymentOverage = isHistorical
+                ? account.potentialOverpayment
+                : Math.max(account.potentialOverpayment - Math.max(r.paid - account.overallBalance, 0), 0);
+              return (
+                <tr
+                  key={r.accountId}
+                  className={draggingCustomer === r.customerId ? 'is-dragging' : ''}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => handleDrop(event, r.customerId)}
+                >
+                  <th scope="row"><div className="ledger-table-customer">{rowOrderControls(r, index)}<span>{r.name}</span></div></th>
+                  {products.map((product) => (
+                    <td key={product.id}>
+                      <input
+                        className="inp ledger-table-input"
+                        type="number"
+                        min={0}
+                        step={product.code === 'balde' ? 0.25 : product.pricing_mode === 'manual_amount' ? 0.01 : 1}
+                        inputMode="decimal"
+                        aria-label={`${labels[product.code] ?? product.name} for ${r.name}`}
+                        value={inputValue(val(r, product))}
+                        onChange={(event) => updateValue(r, product, event.target.value)}
+                        disabled={pending}
+                      />
+                    </td>
+                  ))}
+                  <td className="ledger-table-money">{money(charges)}</td>
+                  <td>
+                    <input className="inp ledger-table-input" type="number" min={0} step={0.01} inputMode="decimal"
+                      aria-label={`Previous balance for ${r.name}`} value={inputValue(opening(r))} disabled={pending}
+                      onChange={(event) => {
+                        const next = event.target.value === '' ? 0 : Number(event.target.value);
+                        if (!Number.isFinite(next) || next < 0) return;
+                        edit(r, (state) => ({ ...state, opening: next }));
+                      }} />
+                  </td>
+                  <td className="ledger-table-money">{money(account.overallBalance)}</td>
+                  <td>
+                    <input className="inp ledger-table-input" type="number" min={0} step={0.01} inputMode="decimal"
+                      aria-label={`Payment for ${r.name}`}
+                      value={inputValue(isHistorical ? paymentFor(r) : x?.payment ?? 0)} disabled={pending}
+                      onChange={(event) => {
+                        const next = event.target.value === '' ? 0 : Number(event.target.value);
+                        if (!Number.isFinite(next) || next < 0) return;
+                        edit(r, (state) => isHistorical ? ({ ...state, paymentTotal: next }) : ({ ...state, payment: next }));
+                      }} />
+                  </td>
+                  <td>
+                    {paymentOverage > 0 && (isHistorical ? paymentFor(r) > 0 : (x?.payment ?? 0) > 0)
+                      ? <button type="button" className={`btn${markedChangeFor(r) ? ' marked-change' : ' sec'}`} disabled={pending}
+                          onClick={() => edit(r, (state) => ({ ...state, mark: !state.mark }))}>
+                          {markedChangeFor(r) ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}
+                        </button>
+                      : account.unclassifiedOverpayment > 0 ? <span>{money(account.unclassifiedOverpayment)} unclassified</span> : '—'}
+                  </td>
+                  <td className={`ledger-table-money${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</td>
+                  <td><button type="button" className="btn ledger-table-save" disabled={!x || pending} onClick={() => save(r)}>Save</button></td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      )}
+      {showFormula && <section className="soya-formula-card">
           <div className="soya-formula">
             <span>Total Balde: <strong>{quantity(totalBalde)}</strong></span>
             <span className="formula-separator">|</span>
