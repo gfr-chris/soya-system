@@ -1,5 +1,6 @@
 'use client';
 import { setCustomerStatus } from './actions';
+import SubmitButton from '@/components/SubmitButton';
 
 export default function CustomerStatusForm({ id, name, status }: { id: string; name: string; status: 'active' | 'archived' }) {
   const nextStatus = status === 'active' ? 'archived' : 'active';
@@ -12,7 +13,7 @@ export default function CustomerStatusForm({ id, name, status }: { id: string; n
     }}>
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="status" value={nextStatus} />
-      <button className="btn sec" type="submit">{actionLabel}</button>
+      <SubmitButton className="btn sec" pendingText={nextStatus === 'archived' ? 'Archiving…' : 'Restoring…'}>{actionLabel}</SubmitButton>
     </form>
   );
 }

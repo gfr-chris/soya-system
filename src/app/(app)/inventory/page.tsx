@@ -1,6 +1,7 @@
 import { requireUser } from '@/lib/auth';
 import { loadStock } from '@/features/inventory/data';
 import { recordStock } from '@/features/admin/actions';
+import SubmitButton from '@/components/SubmitButton';
 
 export default async function Inventory() {
   const { sb, profile } = await requireUser();
@@ -17,7 +18,7 @@ export default async function Inventory() {
           <input className="inp" name="qty" type="number" step="0.01" placeholder="+/- quantity" required />
           <input className="inp" name="note" placeholder="Note" />
           <label className="text-sm"><input type="checkbox" name="confirm" required /> Confirm</label>
-          <button className="btn">Save</button>
+          <SubmitButton pendingText="Saving…">Save</SubmitButton>
         </form>)}
     </div>
   );

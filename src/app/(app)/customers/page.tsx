@@ -1,6 +1,7 @@
 import { requireUser } from '@/lib/auth';
 import { addCustomer } from '@/features/admin/actions';
 import CustomerStatusForm from '@/features/admin/CustomerStatusForm';
+import SubmitButton from '@/components/SubmitButton';
 
 export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; view?: string }> }) {
   const { sb, profile } = await requireUser();
@@ -14,7 +15,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   return (
     <div className="page-stack">
       <div className="page-heading"><div><p className="eyebrow">CUSTOMER DIRECTORY</p><h1>Customers</h1></div></div>
-      {admin && <form action={addCustomer} className="card inline-form"><label htmlFor="customer-name">Add customer</label><input id="customer-name" className="inp" name="name" placeholder="Customer name" required maxLength={120} /><button className="btn">Add customer</button></form>}
+      {admin && <form action={addCustomer} className="card inline-form"><label htmlFor="customer-name">Add customer</label><input id="customer-name" className="inp" name="name" placeholder="Customer name" required maxLength={120} /><SubmitButton pendingText="Adding…">Add customer</SubmitButton></form>}
       <section className="card">
         <div className="list-toolbar">
           <div className="segmented">

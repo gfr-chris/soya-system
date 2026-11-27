@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BACKUP_TABLES } from '@/lib/backup';
+import LoadingSpinner from '@/components/LoadingSpinner';
 
 type Preview = {
   exportedAt: string;
@@ -10,6 +11,7 @@ type Preview = {
   json: string;
   fileName: string;
 };
+type BusyAction = 'validate' | 'restore' | null;
 
 function isApiResult(value: unknown): value is { error?: string; exportedAt?: string; counts?: Preview['counts'] } {
   return typeof value === 'object' && value !== null;
@@ -21,6 +23,7 @@ export default function BackupRestore() {
   const [typedConfirmation, setTypedConfirmation] = useState('');
   const [message, setMessage] = useState('');
   const [isPending, setIsPending] = useState(false);
+  const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const router = useRouter();
 
   const validate = async () => {
@@ -28,6 +31,7 @@ export default function BackupRestore() {
     setMessage('');
     setPreview(null);
     setIsPending(true);
+    setBusyAction('validate');
     try {
       const json = await file.text();
       const response = await fetch('/api/backup', {
@@ -46,6 +50,7 @@ export default function BackupRestore() {
       setMessage(error instanceof Error ? error.message : 'Could not read the backup file');
     } finally {
       setIsPending(false);
+      setBusyAction(null);
     }
   };
 
@@ -53,6 +58,7 @@ export default function BackupRestore() {
     if (!preview || typedConfirmation !== 'RESTORE') return;
     if (!window.confirm('This replaces all current business data and settings with this backup. Continue?')) return;
     setIsPending(true);
+    setBusyAction('restore');
     setMessage('');
     try {
       const response = await fetch('/api/backup', {
@@ -77,6 +83,7 @@ export default function BackupRestore() {
       setMessage(error instanceof Error ? error.message : 'Backup restore failed');
     } finally {
       setIsPending(false);
+      setBusyAction(null);
     }
   };
 
@@ -104,8 +111,8 @@ export default function BackupRestore() {
           }}
         />
       </label>
-      <button className="btn sec" type="button" disabled={!file || isPending} onClick={validate}>
-        {isPending ? 'Working…' : 'Validate and preview'}
+      <button className="btn sec" type="button" disabled={!file || isPending} aria-busy={busyAction === 'validate' || undefined} onClick={validate}>
+        {busyAction === 'validate' && <LoadingSpinner />}{busyAction === 'validate' ? 'Working…' : 'Validate and preview'}
       </button>
       {preview && (
         <div className="backup-preview">
@@ -128,8 +135,8 @@ export default function BackupRestore() {
               autoComplete="off"
             />
           </label>
-          <button className="btn btn-danger" type="button" disabled={typedConfirmation !== 'RESTORE' || isPending} onClick={restore}>
-            {isPending ? 'Restoring…' : 'Restore this backup'}
+          <button className="btn btn-danger" type="button" disabled={typedConfirmation !== 'RESTORE' || isPending} aria-busy={busyAction === 'restore' || undefined} onClick={restore}>
+            {busyAction === 'restore' && <LoadingSpinner />}{busyAction === 'restore' ? 'Restoring…' : 'Restore this backup'}
           </button>
         </div>
       )}
