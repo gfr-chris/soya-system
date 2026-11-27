@@ -26,7 +26,7 @@ export default async function Ledger() {
         products={products}
         rows={rows}
         formula={{ multiplier: Number(formula.multiplier), adder: Number(formula.adder) }}
-        canEditFormula={admin}
+        canEditFormula={profile.role === 'owner'}
       />
     </div>
   );
