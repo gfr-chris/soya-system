@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BACKUP_TABLES } from '@/lib/backup';
-import LoadingSpinner from '@/components/LoadingSpinner';
 
 type Preview = {
   exportedAt: string;
@@ -112,7 +111,7 @@ export default function BackupRestore() {
         />
       </label>
       <button className="btn sec" type="button" disabled={!file || isPending} aria-busy={busyAction === 'validate' || undefined} onClick={validate}>
-        {busyAction === 'validate' && <LoadingSpinner />}{busyAction === 'validate' ? 'Working…' : 'Validate and preview'}
+        {busyAction === 'validate' ? 'Working…' : 'Validate and preview'}
       </button>
       {preview && (
         <div className="backup-preview">
@@ -136,7 +135,7 @@ export default function BackupRestore() {
             />
           </label>
           <button className="btn btn-danger" type="button" disabled={typedConfirmation !== 'RESTORE' || isPending} aria-busy={busyAction === 'restore' || undefined} onClick={restore}>
-            {busyAction === 'restore' && <LoadingSpinner />}{busyAction === 'restore' ? 'Restoring…' : 'Restore this backup'}
+            {busyAction === 'restore' ? 'Restoring…' : 'Restore this backup'}
           </button>
         </div>
       )}
