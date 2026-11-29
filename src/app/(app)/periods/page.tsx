@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { requireUser } from '@/lib/auth';
+import { formatPhilippineDateTime } from '@/lib/format';
 import { closePeriod } from '@/features/admin/actions';
 import RestorePeriodForm from '@/features/admin/RestorePeriodForm';
 import LedgerGrid from '@/features/ledger/LedgerGrid';
@@ -70,7 +71,7 @@ export default async function Periods({ searchParams }: { searchParams: Promise<
           <table className="t"><thead><tr><th>Closed</th><th>Period / day</th><th>Sales</th><th>Payments</th><th>Outstanding</th><th /></tr></thead>
             <tbody>{latestSnapshots.map((snapshot: any) => (
               <tr key={snapshot.id}>
-                <td>{new Date(periodDetails.get(snapshot.period_id)?.ends_at ?? snapshot.created_at).toLocaleString('en-PH')}</td>
+                <td>{formatPhilippineDateTime(periodDetails.get(snapshot.period_id)?.ends_at ?? snapshot.created_at)}</td>
                 <td>{periodDetails.get(snapshot.period_id)?.label ?? 'Period'}</td>
                 <td>{peso(Number(snapshot.summary_totals?.sales ?? 0))}</td>
                 <td>{peso(Number(snapshot.summary_totals?.payments ?? 0))}</td>
@@ -89,9 +90,9 @@ export default async function Periods({ searchParams }: { searchParams: Promise<
               <p className="eyebrow">HISTORICAL LEDGER</p>
               <h2>{sourceLabel}</h2>
               <p className="muted-copy">
-                Closed {new Date(selectedPeriod?.ends_at ?? selected.created_at).toLocaleString('en-PH')}.
+                Closed {formatPhilippineDateTime(selectedPeriod?.ends_at ?? selected.created_at)}.
                 {latestSelectedSnapshot && new Date(latestSelectedSnapshot.created_at).getTime() !== new Date(selected.created_at).getTime()
-                  ? ` Latest correction saved ${new Date(latestSelectedSnapshot.created_at).toLocaleString('en-PH')}.`
+                  ? ` Latest correction saved ${formatPhilippineDateTime(latestSelectedSnapshot.created_at)}.`
                   : ''} Historical payment edits replace that day’s total; all saved corrections recalculate this day and carry the balance through later days.
               </p>
             </div>
