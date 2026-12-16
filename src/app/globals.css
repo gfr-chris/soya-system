@@ -345,11 +345,13 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   background: var(--field-bg); text-align: center; font: 500 .9rem var(--mono);
 }
 .ledger-opening-field .inp { min-height: 36px; height: 36px; font: 500 .9rem var(--mono); }
-.balde-input-wrap { display: flex; align-items: center; gap: 5px; }
-.balde-input-wrap > .inp { min-width: 0; flex: 1; }
-.balde-step-buttons { display: grid; grid-template-columns: repeat(2, 24px); gap: 3px; }
+.balde-input-wrap { display: grid; gap: 5px; }
+.balde-input-wrap > .inp { min-width: 0; width: 100%; }
+.ledger-balde-table-control { display: grid; justify-items: center; gap: 4px; }
+.ledger-balde-table-control .ledger-table-input { width: 74px; }
+.balde-step-buttons { display: flex; justify-content: center; gap: 6px; }
 .balde-step-buttons button {
-  width: 24px; height: 32px; padding: 0; border: 1px solid var(--rim);
+  width: 34px; height: 28px; padding: 0; border: 1px solid var(--rim);
   border-radius: 5px; background: var(--accent-wash); color: var(--text);
   font: 600 .85rem var(--mono); cursor: pointer;
 }

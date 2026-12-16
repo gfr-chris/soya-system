@@ -234,6 +234,12 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       setMsg(error instanceof Error ? error.message : 'Invalid Balde adjustment');
     }
   };
+  const baldeStepButtons = (r: LedgerRow, balde: number) => (
+    <span className="balde-step-buttons">
+      <button type="button" aria-label={`Subtract 0.25 Balde for ${r.name}`} disabled={pending || balde < 0.25} onClick={() => stepBalde(r, -0.25)}>−</button>
+      <button type="button" aria-label={`Add 0.25 Balde for ${r.name}`} disabled={pending} onClick={() => stepBalde(r, 0.25)}>+</button>
+    </span>
+  );
 
   const save = (r: LedgerRow) => {
     const x = d[r.accountId];
@@ -429,10 +435,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                       <input className="inp" type="number" min={0} step={0.25} inputMode="decimal"
                         aria-label={`Balde quantity for ${r.name}`} value={inputValue(balde)} disabled={pending}
                         onChange={(e) => updateValue(r, baldeProduct, e.target.value)} />
-                      <span className="balde-step-buttons">
-                        <button type="button" aria-label={`Subtract 0.25 Balde for ${r.name}`} disabled={pending || balde < 0.25} onClick={() => stepBalde(r, -0.25)}>−</button>
-                        <button type="button" aria-label={`Add 0.25 Balde for ${r.name}`} disabled={pending} onClick={() => stepBalde(r, 0.25)}>+</button>
-                      </span>
+                      {baldeStepButtons(r, balde)}
                     </span>
                   </div>}
                   {otherProducts.map((p) => (
@@ -511,17 +514,32 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                   </div></th>
                   {products.map((product) => (
                     <td key={product.id}>
-                      <input
-                        className="inp ledger-table-input"
-                        type="number"
-                        min={0}
-                        step={product.code === 'balde' ? 0.25 : product.pricing_mode === 'manual_amount' ? 0.01 : 1}
-                        inputMode="decimal"
-                        aria-label={`${labels[product.code] ?? product.name} for ${r.name}`}
-                        value={inputValue(val(r, product))}
-                        onChange={(event) => updateValue(r, product, event.target.value)}
-                        disabled={pending}
-                      />
+                      {product.code === 'balde'
+                        ? <div className="ledger-balde-table-control">
+                            <input
+                              className="inp ledger-table-input"
+                              type="number"
+                              min={0}
+                              step={0.25}
+                              inputMode="decimal"
+                              aria-label={`Balde quantity for ${r.name}`}
+                              value={inputValue(val(r, product))}
+                              onChange={(event) => updateValue(r, product, event.target.value)}
+                              disabled={pending}
+                            />
+                            {baldeStepButtons(r, val(r, product))}
+                          </div>
+                        : <input
+                            className="inp ledger-table-input"
+                            type="number"
+                            min={0}
+                            step={product.pricing_mode === 'manual_amount' ? 0.01 : 1}
+                            inputMode="decimal"
+                            aria-label={`${labels[product.code] ?? product.name} for ${r.name}`}
+                            value={inputValue(val(r, product))}
+                            onChange={(event) => updateValue(r, product, event.target.value)}
+                            disabled={pending}
+                          />}
                     </td>
                   ))}
                   <td className="ledger-table-money">{money(charges)}</td>
