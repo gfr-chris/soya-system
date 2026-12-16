@@ -560,11 +560,11 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                       }} />
                   </label>
                   <div className="ledger-change-field"><span>Change</span>{paymentOverage > 0 && (isHistorical ? paymentFor(r) > 0 : (x?.payment ?? 0) > 0)
-                    ? <button className={`btn${markedChangeFor(r) ? ' marked-change' : ' sec'}`} disabled={pending} onClick={() => edit(r, (s) => ({ ...s, mark: !s.mark }))}>
+                    ? <button type="button" className={`btn${markedChangeFor(r) ? ' marked-change' : ' sec'}`} disabled={pending} onClick={() => edit(r, (s) => ({ ...s, mark: !s.mark }))}>
                         {markedChangeFor(r) ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}</button>
                     : a.unclassifiedOverpayment > 0 ? <strong>{money(a.unclassifiedOverpayment)} unclassified</strong> : <strong>—</strong>}</div>
                   <div><span>New balance</span><strong className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</strong></div>
-                  <button className="btn ledger-row-save" disabled={(!x && savedAccountId !== r.accountId) || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
+                  <button type="button" className="btn ledger-row-save" disabled={(!x && savedAccountId !== r.accountId) || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
                     {isSavingRow(r.accountId) ? 'Saving…' : savedAccountId === r.accountId ? 'Saved' : 'Save'}
                   </button>
                 </footer>

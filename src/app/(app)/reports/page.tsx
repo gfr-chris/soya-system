@@ -8,7 +8,13 @@ export default async function Reports() {
   const { period, products, rows } = await loadLedger(sb);
   return (
     <div className="page-stack">
-      <div className="page-heading"><div><p className="eyebrow">CURRENT POSITION</p><h1>Balances</h1></div><span className="period-chip">{period?.label ?? 'No open period'}</span></div>
+      <div className="page-heading">
+        <div><p className="eyebrow">CURRENT POSITION</p><h1>Balances</h1></div>
+        <div className="page-actions">
+          <span className="period-chip">{period?.label ?? 'No open period'}</span>
+          <a className="btn sec" href="/api/reports">Download CSV</a>
+        </div>
+      </div>
       <section className="table-scroll">
         <table className="t"><thead><tr><th>Customer</th><th>Previous</th><th>Charges</th><th>Paid</th><th>Balance</th></tr></thead>
           <tbody>{rows.map((r) => {

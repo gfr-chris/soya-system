@@ -38,6 +38,10 @@ Save the row or all changes to commit edits.
 Admins can add up to 500 customers at once by entering one name per line. Active customers can be selected and archived
 in bulk; archiving preserves their ledger history and customers can be restored individually.
 
+## Exports
+
+The Balances report downloads the current period as a spreadsheet-ready CSV. The Backup page exports a versioned JSON backup of all business tables, including customer history and audit records; large tables are fetched in ordered pages. Only the Owner can restore a backup, after previewing it and confirming the replacement.
+
 ## Local checks
 
 ```sh
