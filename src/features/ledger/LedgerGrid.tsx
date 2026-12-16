@@ -36,6 +36,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [draggingCustomer, setDraggingCustomer] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
+  const [savedAll, setSavedAll] = useState(false);
+  const [savedAccountId, setSavedAccountId] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const isHistorical = mode === 'historical';
   const dirty = Object.keys(d).length > 0;
@@ -78,9 +80,14 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     return () => window.removeEventListener('beforeunload', h);
   }, [dirty]);
 
-  const edit = (r: LedgerRow, f: (x: D) => D) => setD((s) => ({ ...s, [r.accountId]: f(s[r.accountId] ?? {
-    vals: {}, payment: 0, mark: isHistorical ? r.markedChange ?? false : false,
-  }) }));
+  const edit = (r: LedgerRow, f: (x: D) => D) => {
+    setMsg('');
+    setSavedAll(false);
+    setSavedAccountId(null);
+    setD((s) => ({ ...s, [r.accountId]: f(s[r.accountId] ?? {
+      vals: {}, payment: 0, mark: isHistorical ? r.markedChange ?? false : false,
+    }) }));
+  };
   const val = (r: LedgerRow, p: P) => d[r.accountId]?.vals[p.id] ?? r.items[p.id]?.value ?? 0;
   const paymentFor = (r: LedgerRow) => isHistorical
     ? d[r.accountId]?.paymentTotal ?? r.paid
@@ -188,6 +195,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     const x = d[r.accountId];
     if (!x) return;
     setMsg(`Saving ${r.name}…`);
+    setSavedAll(false);
+    setSavedAccountId(null);
     setBusyAction({ kind: 'row', accountId: r.accountId });
     start(async () => {
       try {
@@ -211,6 +220,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
         if (res.error) return setMsg(res.error);
         setMsg(`Saved ${r.name} at ${new Date().toLocaleTimeString()}`);
         setD((s) => { const n = { ...s }; delete n[r.accountId]; return n; });
+        setSavedAccountId(r.accountId);
       } catch (error) {
         setMsg(error instanceof Error ? error.message : 'Could not save ledger entry');
       } finally {
@@ -232,6 +242,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     }
     const historicalPeriodId = periodId;
     setMsg(`Saving ${entries.length} entries…`);
+    setSavedAll(false);
+    setSavedAccountId(null);
     setBusyAction({ kind: 'all' });
     start(async () => {
       try {
@@ -260,6 +272,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           return next;
         });
         setMsg(`Saved ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`);
+        setSavedAll(true);
       } catch (error) {
         setMsg(error instanceof Error ? error.message : 'Could not save ledger entries');
       } finally {
@@ -321,7 +334,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
             {dirty ? '● Unsaved changes' : '✓ All changes saved'} {msg && <span>{msg}</span>}
           </p>
           <button type="button" className="btn" disabled={!dirty || pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={saveAll}>
-            {busyAction?.kind === 'all' ? 'Saving…' : 'Save changes'}
+            {busyAction?.kind === 'all' ? 'Saving…' : savedAll && !dirty ? 'Saved' : 'Save changes'}
           </button>
         </div>
       </div>
@@ -407,8 +420,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                         {markedChangeFor(r) ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}</button>
                     : a.unclassifiedOverpayment > 0 ? <strong>{money(a.unclassifiedOverpayment)} unclassified</strong> : <strong>—</strong>}</div>
                   <div><span>New balance</span><strong className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</strong></div>
-                  <button className="btn ledger-row-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
-                    {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
+                  <button className="btn ledger-row-save" disabled={(!x && savedAccountId !== r.accountId) || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
+                    {isSavingRow(r.accountId) ? 'Saving…' : savedAccountId === r.accountId ? 'Saved' : 'Save'}
                   </button>
                 </footer>
               </article>);
@@ -491,8 +504,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                       : account.unclassifiedOverpayment > 0 ? <span>{money(account.unclassifiedOverpayment)} unclassified</span> : '—'}
                   </td>
                   <td className={`ledger-table-money${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</td>
-                  <td><button type="button" className="btn ledger-table-save" disabled={!x || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
-                    {isSavingRow(r.accountId) ? 'Saving…' : 'Save'}
+                  <td><button type="button" className="btn ledger-table-save" disabled={(!x && savedAccountId !== r.accountId) || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
+                    {isSavingRow(r.accountId) ? 'Saving…' : savedAccountId === r.accountId ? 'Saved' : 'Save'}
                   </button></td>
                 </tr>
               );
