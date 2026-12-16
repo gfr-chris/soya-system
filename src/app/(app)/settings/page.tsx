@@ -12,16 +12,33 @@ export default async function Settings() {
       <div className="page-heading"><div><p className="eyebrow">SYSTEM CONFIGURATION</p><h1>Settings</h1></div></div>
       <form action={savePrices} className="card grid gap-2">
         <h2>Prices &amp; thresholds</h2>
+        <p className="muted-copy settings-note">Price changes apply to new ledger lines. Saved lines keep their original unit-price snapshot.</p>
+        <div className="settings-price-header" aria-hidden="true">
+          <span>Product</span><span>Price</span><span>Reorder threshold</span>
+        </div>
         {(prods ?? []).map((p: any) => (
-          <div key={p.id} className="flex items-center gap-2"><span className="w-40">{p.name}</span>
-            {p.pricing_mode === 'unit_price' ? <input className="inp w-24" type="number" min={0} step="0.01" name={`price_${p.id}`} defaultValue={p.current_price ?? 0} aria-label={`${p.name} price`} /> : <em className="text-sm opacity-70">manual ₱ amount</em>}
-            {p.stock_tracked && <input className="inp w-24" type="number" min={0} name={`thr_${p.id}`} defaultValue={p.reorder_threshold ?? 0} aria-label={`${p.name} threshold`} />}
+          <div key={p.id} className="settings-price-row">
+            <strong className="settings-product-name">{p.name}</strong>
+            {p.pricing_mode === 'unit_price' ? (
+              <label className="settings-currency-field">
+                <span aria-hidden="true">₱</span>
+                <input className="inp settings-number-input" type="number" min={0} step="0.01" name={`price_${p.id}`} defaultValue={p.current_price ?? 0} aria-label={`${p.name} price`} />
+              </label>
+            ) : <span className="settings-manual-value">Manual amount</span>}
+            {p.stock_tracked
+              ? <input className="inp settings-number-input" type="number" min={0} name={`thr_${p.id}`} defaultValue={p.reorder_threshold ?? 0} aria-label={`${p.name} reorder threshold`} />
+              : <span className="settings-not-tracked">—</span>}
           </div>))}
         <SubmitButton pendingText="Saving…">Save prices</SubmitButton>
       </form>
-      <form action={saveFormula} className="card flex items-center gap-2">
-        <span>Soya bean = Σ Balde ×</span><input className="inp w-20" name="multiplier" type="number" min={0} step="any" required defaultValue={fm.multiplier} aria-label="Soya bean multiplier" />
-        <span>+</span><input className="inp w-20" name="adder" type="number" min={0} step="any" required defaultValue={fm.adder} aria-label="Soya bean adder" /><SubmitButton pendingText="Saving…">Save</SubmitButton>
+      <form action={saveFormula} className="card settings-formula">
+        <h2>Soya bean formula</h2>
+        <div className="settings-formula-fields">
+          <label><span>Multiplier</span><input className="inp settings-number-input" name="multiplier" type="number" min={0} step="any" required defaultValue={fm.multiplier} aria-label="Soya bean multiplier" /></label>
+          <span className="settings-formula-operator">× Balde +</span>
+          <label><span>Adder</span><input className="inp settings-number-input" name="adder" type="number" min={0} step="any" required defaultValue={fm.adder} aria-label="Soya bean adder" /></label>
+          <SubmitButton pendingText="Saving…">Save formula</SubmitButton>
+        </div>
       </form>
     </div>
   );
