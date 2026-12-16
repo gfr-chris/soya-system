@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef, useState, useTransition, type DragEvent } from 'react';
+import { useEffect, useMemo, useState, useTransition, type DragEvent } from 'react';
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveEntries, saveHistoricalEntries } from './actions';
@@ -39,9 +39,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const [savedAll, setSavedAll] = useState(false);
   const [savedAccountId, setSavedAccountId] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  const tableTopScrollRef = useRef<HTMLDivElement>(null);
-  const tableTopScrollContentRef = useRef<HTMLDivElement>(null);
-  const tableScrollRef = useRef<HTMLDivElement>(null);
   const isHistorical = mode === 'historical';
   const dirty = Object.keys(d).length > 0;
 
@@ -107,38 +104,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   }, 0) * 100) / 100])), [rows, products, d]);
   const orderedRows = useMemo(() => orderLedgerRows(rows, sortMode, customOrder), [rows, sortMode, customOrder]);
   const visibleRows = orderedRows.filter((r) => r.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  useEffect(() => {
-    if (view !== 'table') return;
-    const topScroll = tableTopScrollRef.current;
-    const topContent = tableTopScrollContentRef.current;
-    const tableScroll = tableScrollRef.current;
-    if (!topScroll || !topContent || !tableScroll) return;
-
-    const updateScrollWidth = () => {
-      topContent.style.width = `${Math.max(tableScroll.scrollWidth, tableScroll.clientWidth)}px`;
-    };
-    const syncTopFromTable = () => {
-      if (topScroll.scrollLeft !== tableScroll.scrollLeft) topScroll.scrollLeft = tableScroll.scrollLeft;
-    };
-    const syncTableFromTop = () => {
-      if (tableScroll.scrollLeft !== topScroll.scrollLeft) tableScroll.scrollLeft = topScroll.scrollLeft;
-    };
-    updateScrollWidth();
-    tableScroll.addEventListener('scroll', syncTopFromTable, { passive: true });
-    topScroll.addEventListener('scroll', syncTableFromTop, { passive: true });
-    window.addEventListener('resize', updateScrollWidth);
-    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateScrollWidth);
-    resizeObserver?.observe(tableScroll);
-    const table = tableScroll.querySelector('table');
-    if (table) resizeObserver?.observe(table);
-
-    return () => {
-      tableScroll.removeEventListener('scroll', syncTopFromTable);
-      topScroll.removeEventListener('scroll', syncTableFromTop);
-      window.removeEventListener('resize', updateScrollWidth);
-      resizeObserver?.disconnect();
-    };
-  }, [view, products.length, visibleRows.length]);
   const totalSales = rows.reduce((sum, r) => sum + (rowCharges.get(r.accountId) ?? 0), 0);
   const totalPayments = rows.reduce((sum, r) => sum + paymentFor(r), 0);
   const opening = (r: LedgerRow) => d[r.accountId]?.opening ?? r.opening;
@@ -463,17 +428,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           })}
         </div>
       ) : (
-        <>
-        <div
-          ref={tableTopScrollRef}
-          className="ledger-top-scroll"
-          role="region"
-          aria-label="Scroll ledger columns horizontally"
-          tabIndex={0}
-        >
-          <div ref={tableTopScrollContentRef} className="ledger-top-scroll-content" />
-        </div>
-        <div ref={tableScrollRef} className="ledger-table-scroll">
+        <div className="ledger-table-scroll">
           <table className="ledger-grid-table">
             <thead><tr>
               <th><span className="ledger-column-label customer-column-label">Customer</span></th>
@@ -562,7 +517,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
             })}</tbody>
           </table>
         </div>
-        </>
       )}
       {showFormula && <section className="soya-formula-card">
         <div className="soya-formula">
