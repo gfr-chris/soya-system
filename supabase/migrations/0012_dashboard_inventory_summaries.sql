@@ -1,4 +1,5 @@
-create function public.inventory_stock_summary()
+-- These definitions can be rerun if a prior SQL Editor attempt created only part of 0012.
+create or replace function public.inventory_stock_summary()
 returns table (
   product_id uuid,
   code text,
@@ -29,7 +30,7 @@ $$;
 revoke all on function public.inventory_stock_summary() from public, anon;
 grant execute on function public.inventory_stock_summary() to authenticated;
 
-create function public.dashboard_summary(p_period_id uuid)
+create or replace function public.dashboard_summary(p_period_id uuid)
 returns table (
   period_label text,
   customer_count bigint,

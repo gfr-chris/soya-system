@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { audit, requireUser } from '@/lib/auth';
 import { MAX_CUSTOMERS_PER_BATCH, parseCustomerNames } from './customer-input';
 
-const num = (v: FormDataEntryValue | null) => { const n = Number(v); if (!(n >= 0)) throw new RangeError('Value must be zero or more'); return n; };
+const num = (v: FormDataEntryValue | null) => { const n = Number(v); if (!Number.isFinite(n) || n < 0) throw new RangeError('Value must be a valid number zero or more'); return n; };
 const revalidateCustomerData = () => {
   for (const path of ['/customers', '/ledger', '/dashboard', '/periods', '/reports']) revalidatePath(path);
 };
@@ -95,7 +95,19 @@ export async function saveFormula(fd: FormData) {
 export async function recordStock(fd: FormData) {
   const { sb, user } = await requireUser('admin');
   if (fd.get('confirm') !== 'on') return;
-  const row = { product_id: String(fd.get('product')), movement_type: String(fd.get('type')), quantity_delta: Number(fd.get('qty')), note: String(fd.get('note') ?? ''), recorded_by: user.id };
+  const productId = fd.get('product');
+  const movementType = fd.get('type');
+  const rawQuantity = fd.get('qty');
+  if (typeof productId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(productId)) {
+    throw new RangeError('Choose a valid inventory item');
+  }
+  if (movementType !== 'opening' && movementType !== 'manual_adjustment') {
+    throw new RangeError('Choose an opening count or manual adjustment');
+  }
+  if (typeof rawQuantity !== 'string' || rawQuantity.trim() === '' || !Number.isFinite(Number(rawQuantity))) {
+    throw new RangeError('Enter a valid stock quantity');
+  }
+  const row = { product_id: productId, movement_type: movementType, quantity_delta: Number(rawQuantity), note: String(fd.get('note') ?? '').trim(), recorded_by: user.id };
   const { error } = await sb.from('inventory_movements').insert(row);
   if (error) throw new Error(error.message);
   await audit(sb, user.id, 'stock.record', 'inventory_movements', row.product_id, null, row);
