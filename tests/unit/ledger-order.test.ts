@@ -15,6 +15,14 @@ describe('ledger customer ordering', () => {
       .toEqual(['c', 'b', 'a']);
   });
 
+  it('sorts by current new balance in either direction with stable name ties', () => {
+    const balances = new Map([['a', 250], ['b', 500], ['c', 250]]);
+    expect(orderLedgerRows(rows, 'balance_high', [], balances).map((row) => row.customerId))
+      .toEqual(['b', 'a', 'c']);
+    expect(orderLedgerRows(rows, 'balance_low', [], balances).map((row) => row.customerId))
+      .toEqual(['a', 'c', 'b']);
+  });
+
   it('moves a customer before or after a target without losing other rows', () => {
     expect(moveCustomerInOrder(['a', 'b', 'c'], 'c', 'a')).toEqual(['c', 'a', 'b']);
     expect(moveCustomerInOrder(['a', 'b', 'c'], 'a', 'b', true)).toEqual(['b', 'a', 'c']);
