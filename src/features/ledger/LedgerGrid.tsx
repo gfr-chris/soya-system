@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState, useTransition, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition, type DragEvent } from 'react';
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveEntries, saveHistoricalEntries } from './actions';
@@ -39,6 +39,9 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const [savedAll, setSavedAll] = useState(false);
   const [savedAccountId, setSavedAccountId] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const tableTopScrollRef = useRef<HTMLDivElement>(null);
+  const tableTopScrollContentRef = useRef<HTMLDivElement>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
   const isHistorical = mode === 'historical';
   const dirty = Object.keys(d).length > 0;
 
@@ -104,6 +107,38 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   }, 0) * 100) / 100])), [rows, products, d]);
   const orderedRows = useMemo(() => orderLedgerRows(rows, sortMode, customOrder), [rows, sortMode, customOrder]);
   const visibleRows = orderedRows.filter((r) => r.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  useEffect(() => {
+    if (view !== 'table') return;
+    const topScroll = tableTopScrollRef.current;
+    const topContent = tableTopScrollContentRef.current;
+    const tableScroll = tableScrollRef.current;
+    if (!topScroll || !topContent || !tableScroll) return;
+
+    const updateScrollWidth = () => {
+      topContent.style.width = `${Math.max(tableScroll.scrollWidth, tableScroll.clientWidth)}px`;
+    };
+    const syncTopFromTable = () => {
+      if (topScroll.scrollLeft !== tableScroll.scrollLeft) topScroll.scrollLeft = tableScroll.scrollLeft;
+    };
+    const syncTableFromTop = () => {
+      if (tableScroll.scrollLeft !== topScroll.scrollLeft) tableScroll.scrollLeft = topScroll.scrollLeft;
+    };
+    updateScrollWidth();
+    tableScroll.addEventListener('scroll', syncTopFromTable, { passive: true });
+    topScroll.addEventListener('scroll', syncTableFromTop, { passive: true });
+    window.addEventListener('resize', updateScrollWidth);
+    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateScrollWidth);
+    resizeObserver?.observe(tableScroll);
+    const table = tableScroll.querySelector('table');
+    if (table) resizeObserver?.observe(table);
+
+    return () => {
+      tableScroll.removeEventListener('scroll', syncTopFromTable);
+      topScroll.removeEventListener('scroll', syncTableFromTop);
+      window.removeEventListener('resize', updateScrollWidth);
+      resizeObserver?.disconnect();
+    };
+  }, [view, products.length, visibleRows.length]);
   const totalSales = rows.reduce((sum, r) => sum + (rowCharges.get(r.accountId) ?? 0), 0);
   const totalPayments = rows.reduce((sum, r) => sum + paymentFor(r), 0);
   const opening = (r: LedgerRow) => d[r.accountId]?.opening ?? r.opening;
@@ -428,13 +463,28 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           })}
         </div>
       ) : (
-        <div className="ledger-table-scroll">
+        <>
+        <div
+          ref={tableTopScrollRef}
+          className="ledger-top-scroll"
+          role="region"
+          aria-label="Scroll ledger columns horizontally"
+          tabIndex={0}
+        >
+          <div ref={tableTopScrollContentRef} className="ledger-top-scroll-content" />
+        </div>
+        <div ref={tableScrollRef} className="ledger-table-scroll">
           <table className="ledger-grid-table">
             <thead><tr>
-              <th>Customer</th>
-              {products.map((product) => <th key={product.id}>{labels[product.code] ?? product.name}</th>)}
-              <th>Current sales</th><th>Previous balance</th><th>Overall balance</th>
-              <th>{isHistorical ? 'Day payment total' : 'Payment'}</th><th>Change</th><th>New balance</th><th />
+              <th><span className="ledger-column-label customer-column-label">Customer</span></th>
+              {products.map((product) => <th key={product.id}><span className="ledger-column-label">{labels[product.code] ?? product.name}</span></th>)}
+              <th><span className="ledger-column-label">Current sales</span></th>
+              <th><span className="ledger-column-label">Previous balance</span></th>
+              <th><span className="ledger-column-label">Overall balance</span></th>
+              <th><span className="ledger-column-label">{isHistorical ? 'Day payment total' : 'Payment'}</span></th>
+              <th><span className="ledger-column-label">Change</span></th>
+              <th><span className="ledger-column-label">New balance</span></th>
+              <th><span className="sr-only">Actions</span></th>
             </tr></thead>
             <tbody>{visibleRows.map((r, index) => {
               const x = d[r.accountId];
@@ -456,7 +506,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                   onDrop={editingOrder ? (event) => handleDrop(event, r.customerId) : undefined}
                 >
                   <th scope="row"><div className="ledger-table-customer">
-                    {rowOrderControls(r, index)}<span>{r.name}</span>
+                    {rowOrderControls(r, index)}<span className="ledger-customer-name">{r.name}</span>
                     <button type="button" className="btn sec ledger-table-clear" aria-label={`Clear fields for ${r.name}`} disabled={pending} onClick={() => clearRow(r)}>Clear</button>
                   </div></th>
                   {products.map((product) => (
@@ -512,6 +562,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
             })}</tbody>
           </table>
         </div>
+        </>
       )}
       {showFormula && <section className="soya-formula-card">
         <div className="soya-formula">
