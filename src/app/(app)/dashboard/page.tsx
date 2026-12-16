@@ -1,27 +1,12 @@
 import { requireUser } from '@/lib/auth';
 import { peso } from '@/lib/format';
-
-type DashboardSummary = {
-  period_label: string;
-  customer_count: number | string;
-  outstanding: number | string;
-  sago_total: number | string;
-  balde_quantity: number | string;
-  soya_multiplier: number | string;
-  soya_adder: number | string;
-  low_stock_names: string[] | null;
-};
+import { dashboardSoyaSummary, loadDashboardSummary } from '@/features/dashboard/data';
 
 export default async function Dashboard() {
   const { sb } = await requireUser();
-  const { data: periodId, error: periodError } = await sb.rpc('ensure_open_period');
-  if (periodError) throw new Error(periodError.message);
-  const { data: result, error: summaryError } = await sb.rpc('dashboard_summary', { p_period_id: periodId }).single();
-  if (summaryError) throw new Error(summaryError.message);
-  const summary = result as DashboardSummary | null;
-  if (!summary) throw new Error('Dashboard summary is unavailable for the open period.');
+  const summary = await loadDashboardSummary(sb);
   const low = summary.low_stock_names ?? [];
-  const soyaSummary = Number(summary.balde_quantity ?? 0) * Number(summary.soya_multiplier) + Number(summary.soya_adder);
+  const soyaSummary = dashboardSoyaSummary(summary);
   const card = (t: string, v: string, tone = 'default') =>
     <article className={`metric-card metric-${tone}`}><span>{t}</span><strong>{v}</strong></article>;
   return (
