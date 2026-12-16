@@ -20,7 +20,7 @@ const TABLE_FIELDS: Record<(typeof BACKUP_TABLES)[number], readonly string[]> = 
   products: ['id', 'code', 'name', 'unit', 'pricing_mode', 'current_price', 'reorder_threshold', 'stock_tracked', 'active', 'sort_order'],
   periods: ['id', 'label', 'status', 'starts_at', 'ends_at', 'opened_by', 'closed_by', 'created_at'],
   customer_period_accounts: ['id', 'period_id', 'customer_id', 'opening_balance', 'closing_balance', 'status'],
-  ledger_items: ['id', 'account_id', 'product_id', 'pricing_mode_snapshot', 'quantity', 'unit_price_snapshot', 'manual_amount', 'line_amount', 'saved_by', 'saved_at'],
+  ledger_items: ['id', 'account_id', 'product_id', 'pricing_mode_snapshot', 'quantity', 'balde_adjustment', 'unit_price_snapshot', 'manual_amount', 'line_amount', 'saved_by', 'saved_at'],
   payments: ['id', 'account_id', 'amount_received', 'potential_overpayment', 'change_marked', 'change_amount', 'unclassified_overpayment', 'payment_date', 'note', 'recorded_by', 'change_marked_by', 'change_marked_at', 'created_at'],
   inventory_movements: ['id', 'product_id', 'period_id', 'movement_type', 'quantity_delta', 'note', 'recorded_by', 'created_at'],
   period_snapshots: ['id', 'period_id', 'snapshot_data', 'summary_totals', 'created_by', 'created_at'],

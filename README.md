@@ -19,6 +19,8 @@ Apply it after migrations `0001`–`0009` and before deploying the historical-le
 `0011_bulk_customer_management.sql` adds atomic bulk customer creation and archiving. Apply it after `0010` before
 deploying the bulk customer-management UI. `0012_dashboard_inventory_summaries.sql` adds RLS-respecting database
 aggregates used by the dashboard and inventory views; apply it after `0011` before deploying the optimized loaders.
+`0013_balde_adjustment_tracking.sql` stores Balde adjustments separately from the original order and audits each saved
+adjustment; apply it after `0012` before deploying the updated ledger.
 
 Full backup version 2 includes profile/role metadata but no Auth credentials. Restore is Owner-only and requires the
 backup's profile IDs to exist in the same Supabase Auth project.

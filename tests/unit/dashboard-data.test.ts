@@ -23,7 +23,7 @@ describe('dashboard summary loading', () => {
         name: 'Customer',
         opening: 10,
         paid: 3,
-        items: { balde: { value: 2, price: 5 }, sago: { value: 4, price: null } },
+        items: { balde: { value: 2, adjustment: 0.5, price: 5 }, sago: { value: 4, price: null } },
       }],
     });
     vi.mocked(loadStock).mockResolvedValue([
@@ -51,13 +51,13 @@ describe('dashboard summary loading', () => {
     expect(summary).toEqual({
       period_label: 'December',
       customer_count: 1,
-      outstanding: 21,
+      outstanding: 23.5,
       sago_total: 4,
-      balde_quantity: 2,
+      balde_quantity: 2.5,
       soya_multiplier: 2,
       soya_adder: 1,
       low_stock_names: ['3oz Cup'],
     });
-    expect(dashboardSoyaSummary(summary)).toBe(5);
+    expect(dashboardSoyaSummary(summary)).toBe(6);
   });
 });

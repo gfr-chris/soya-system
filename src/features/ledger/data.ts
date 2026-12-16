@@ -5,7 +5,7 @@ export type LedgerRow = {
   opening: number;
   paid: number;
   markedChange?: boolean;
-  items: Record<string, { value: number; price: number | null }>;
+  items: Record<string, { value: number; adjustment?: number; price: number | null }>;
 };
 
 export async function loadLedger(sb: any) {
@@ -15,7 +15,7 @@ export async function loadLedger(sb: any) {
     sb.from('periods').select('*').eq('id', periodId).single(),
     sb.from('products').select('*').eq('active', true).order('sort_order'),
     sb.from('customer_period_accounts')
-      .select('id,customer_id,opening_balance,customers(display_name,status),ledger_items(product_id,quantity,manual_amount,unit_price_snapshot),payments(amount_received)')
+      .select('id,customer_id,opening_balance,customers(display_name,status),ledger_items(product_id,quantity,balde_adjustment,manual_amount,unit_price_snapshot),payments(amount_received)')
       .eq('period_id', periodId),
   ]);
   if (periodError) throw new Error(periodError.message);
@@ -27,7 +27,8 @@ export async function loadLedger(sb: any) {
       accountId: a.id, customerId: a.customer_id, name: a.customers.display_name, opening: Number(a.opening_balance),
       paid: a.payments.reduce((s: number, p: any) => s + Number(p.amount_received), 0),
       items: Object.fromEntries(a.ledger_items.map((i: any) => [i.product_id, {
-        value: Number(i.manual_amount ?? i.quantity), price: i.unit_price_snapshot === null ? null : Number(i.unit_price_snapshot) }])),
+        value: Number(i.manual_amount ?? i.quantity), adjustment: Number(i.balde_adjustment ?? 0),
+        price: i.unit_price_snapshot === null ? null : Number(i.unit_price_snapshot) }])),
     }))
     .sort((a: LedgerRow, b: LedgerRow) => a.name.localeCompare(b.name));
   return { period, products: products ?? [], rows };
@@ -38,7 +39,7 @@ export async function loadHistoricalLedger(sb: any, periodId: string) {
     sb.from('periods').select('id,label,status,starts_at,ends_at').eq('id', periodId).eq('status', 'closed').single(),
     sb.from('products').select('*').order('sort_order'),
     sb.from('customer_period_accounts')
-      .select('id,customer_id,opening_balance,customers(display_name),ledger_items(product_id,quantity,manual_amount,unit_price_snapshot,line_amount),payments(amount_received,change_amount)')
+      .select('id,customer_id,opening_balance,customers(display_name),ledger_items(product_id,quantity,balde_adjustment,manual_amount,unit_price_snapshot,line_amount),payments(amount_received,change_amount)')
       .eq('period_id', periodId),
   ]);
   if (periodError) throw new Error(periodError.message);
@@ -60,6 +61,7 @@ export async function loadHistoricalLedger(sb: any, periodId: string) {
         markedChange: overpayment > 0 && Math.round(recordedChange * 100) >= Math.round(overpayment * 100),
         items: Object.fromEntries(account.ledger_items.map((item: any) => [item.product_id, {
           value: Number(item.manual_amount ?? item.quantity),
+          adjustment: Number(item.balde_adjustment ?? 0),
           price: item.unit_price_snapshot === null ? null : Number(item.unit_price_snapshot),
         }])),
       };
