@@ -19,8 +19,8 @@
   --glass: rgba(22,25,31,.72);
   --glass-edge: rgba(255,255,255,.13);
   --ease-ui: cubic-bezier(.2,.7,.25,1);
-  --sans: "Book Antiqua", "Palatino Linotype", Palatino, Georgia, serif;
-  --mono: "JetBrains Mono", "Courier New", monospace;
+  --sans: Inter, "Segoe UI", Arial, sans-serif;
+  --mono: "Cascadia Mono", "SFMono-Regular", Consolas, "Courier New", monospace;
 }
 
 * { box-sizing: border-box; }
@@ -350,6 +350,136 @@ body:has(.app-shell) { font-size: 14px; }
 body:has(.app-shell) > main { padding: 22px; }
 body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
 
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.metric-card {
+  position: relative;
+  min-height: 128px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  padding: 16px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 10px;
+  background:
+    linear-gradient(135deg, rgba(255,255,255,.055), rgba(255,255,255,.008)),
+    rgba(20,23,29,.84);
+  box-shadow: 0 12px 28px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.035);
+}
+.metric-card::after {
+  content: "";
+  position: absolute;
+  right: -28px;
+  bottom: -42px;
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  background: rgba(0,201,160,.055);
+  filter: blur(2px);
+}
+.metric-card span {
+  color: var(--mid);
+  font-size: .67rem;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.metric-card strong {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text);
+  font: 650 1.22rem var(--sans);
+  text-overflow: ellipsis;
+}
+.metric-outstanding strong { color: var(--amber); }
+.metric-customers strong,.metric-sales strong { color: var(--teal); }
+.metric-stock strong { color: var(--mid); font-size: 1rem; line-height: 1.35; }
+.stock-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.stock-alert h2 { margin: 3px 0 0; font-size: 1rem; }
+.stock-alert p { margin: 0; color: var(--amber); text-align: right; }
+.period-chip,.role-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid rgba(0,201,160,.18);
+  border-radius: 999px;
+  background: rgba(0,201,160,.065);
+  color: var(--teal);
+  font: 600 .68rem var(--mono);
+  text-transform: capitalize;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 3px 8px;
+  border: 1px solid var(--rim);
+  border-radius: 999px;
+  background: rgba(255,255,255,.025);
+  color: var(--mid);
+  font: 600 .62rem var(--mono);
+  text-transform: capitalize;
+}
+.status-low { border-color: rgba(245,182,74,.22); color: var(--amber); background: rgba(245,182,74,.07); }
+.status-out { border-color: rgba(255,104,118,.22); color: var(--red); background: rgba(255,104,118,.07); }
+.status-healthy { border-color: rgba(52,213,116,.22); color: #34d574; background: rgba(52,213,116,.07); }
+.inventory-adjustment {
+  display: grid;
+  max-width: 900px;
+  grid-template-columns: 150px minmax(0,1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.inventory-adjustment h2 { margin: 0 0 4px; font-size: 1rem; }
+.inventory-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(120px, 1fr));
+  gap: 8px;
+}
+.inventory-submit {
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-page > form {
+  max-width: 720px;
+}
+.settings-page form h2 { margin: 0 0 8px; font-size: 1rem; }
+.settings-page form > div.flex { min-height: 42px; }
+.login-shell {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background:
+    radial-gradient(ellipse 55% 40% at 15% 10%, rgba(0,201,160,.12), transparent 65%),
+    radial-gradient(ellipse 45% 45% at 90% 90%, rgba(104,170,255,.07), transparent 65%),
+    var(--night);
+}
+.login-card {
+  width: min(390px, 100%);
+  padding: 24px;
+}
+.login-brand { display: flex; align-items: center; gap: 11px; margin-bottom: 22px; }
+.login-brand div { display: grid; }
+.login-brand strong { margin-top: 2px; font-size: 1.05rem; }
+.login-card h1 { margin: 0; font-size: 1.7rem; }
+.login-card > .muted-copy { margin: 5px 0 18px; }
+.login-field { display: grid; gap: 7px; color: var(--mid); font-size: .72rem; }
+.login-card .btn { width: 100%; margin-top: 4px; }
+
 @media (max-width: 1180px) {
   .topbar { gap: 12px; flex-wrap: wrap; }
   .main-nav { order: 3; width: 100%; overflow-x: auto; scrollbar-width: none; }
@@ -357,6 +487,9 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .main-nav a { padding: 7px 9px; }
   .stats-grid { grid-template-columns: repeat(3,minmax(130px,1fr)); }
   .ledger-product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .dashboard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inventory-adjustment { grid-template-columns: 140px minmax(0,1fr); }
+  .inventory-submit { grid-column: 1 / -1; align-items: center; justify-content: space-between; flex-direction: row; }
 }
 @media (max-width: 640px) {
   .topbar { padding: 8px 12px 0; gap: 8px; }
@@ -408,6 +541,18 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .customer-bulk-buttons { justify-content: flex-end; }
   .snapshot-stats { grid-template-columns: repeat(2,minmax(125px,1fr)); }
   .period-close-card .btn { width: 100%; }
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+  .metric-card { min-height: 112px; }
+  .stock-alert { align-items: flex-start; flex-direction: column; }
+  .stock-alert p { text-align: left; }
+  .inventory-adjustment { grid-template-columns: minmax(0, 1fr); }
+  .inventory-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .inventory-submit { grid-column: auto; align-items: stretch; flex-direction: column; }
+  .inventory-submit .btn { width: 100%; }
+  .settings-page form > div.flex { align-items: stretch; flex-wrap: wrap; }
+  .settings-page form > div.flex > span.w-40 { width: 100%; }
+  .period-chip { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .login-card { padding: 20px; }
 }
 @media (max-width: 380px) {
   .ledger-product-grid { grid-template-columns: minmax(0, 1fr); }

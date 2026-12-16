@@ -20,13 +20,25 @@ export default async function Dashboard() {
   }
   const fm = f?.value_json ?? { multiplier: 1, adder: 0 };
   const low = stock.filter((s: any) => s.status === 'low' || s.status === 'out');
-  const card = (t: string, v: string) => <div className="card"><div className="text-xs opacity-70">{t}</div><div className="text-xl font-bold">{v}</div></div>;
+  const card = (t: string, v: string, tone = 'default') =>
+    <article className={`metric-card metric-${tone}`}><span>{t}</span><strong>{v}</strong></article>;
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {card('Open period', period?.label ?? 'None')}{card('Customers', String(rows.length))}
-      {card('Outstanding balances', peso(outstanding))}{card('Sago total', peso(sagoTotal))}
-      {card('Soya bean summary', String(soyaBeanSummary(balde_qty, Number(fm.multiplier), Number(fm.adder))))}
-      {card('Low / out of stock', low.length ? low.map((s: any) => s.name).join(', ') : 'None')}
+    <div className="page-stack dashboard-page">
+      <div className="page-heading">
+        <div><p className="eyebrow">BUSINESS OVERVIEW</p><h1>Dashboard</h1></div>
+      </div>
+      <div className="dashboard-grid">
+        {card('Open period', period?.label ?? 'None', 'period')}
+        {card('Customers', String(rows.length), 'customers')}
+        {card('Outstanding balances', peso(outstanding), 'outstanding')}
+        {card('Sago total', peso(sagoTotal), 'sales')}
+        {card('Soya bean summary', String(soyaBeanSummary(balde_qty, Number(fm.multiplier), Number(fm.adder))), 'formula')}
+        {card('Low / out of stock', low.length ? low.map((s: any) => s.name).join(', ') : 'None', 'stock')}
+      </div>
+      {low.length > 0 && <section className="card stock-alert">
+        <div><p className="eyebrow">ATTENTION</p><h2>Stock needs review</h2></div>
+        <p>{low.map((s: any) => s.name).join(', ')}</p>
+      </section>}
     </div>
   );
 }
