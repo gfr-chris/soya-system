@@ -8,6 +8,7 @@ export async function saveEntries(entries: Array<{
   payment: number;
   markChange: boolean;
   openingBalance?: number;
+  baldeAdjustment?: number;
 }>): Promise<{ error?: string }> {
   try {
     const { sb } = await requireUser();
@@ -27,6 +28,7 @@ export async function saveHistoricalEntries(periodId: string, entries: Array<{
   openingBalance?: number;
   paymentTotal?: number;
   markChange: boolean;
+  baldeAdjustment?: number;
 }>): Promise<{ error?: string }> {
   try {
     const { sb } = await requireUser();

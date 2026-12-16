@@ -7,7 +7,7 @@ import type { LedgerRow } from './data';
 import { moveCustomerInOrder, orderLedgerRows, type LedgerSortMode } from './order';
 
 type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 'manual_amount'; current_price: number | null };
-type D = { vals: Record<string, number>; payment: number; paymentTotal?: number; mark: boolean; opening?: number };
+type D = { vals: Record<string, number>; payment: number; paymentTotal?: number; mark: boolean; opening?: number; baldeAdjustment?: number };
 type Formula = { multiplier: number; adder: number };
 type LedgerView = 'cards' | 'table';
 type BusyAction = { kind: 'row'; accountId: string } | { kind: 'all' } | null;
@@ -101,8 +101,13 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     : d[r.accountId]?.mark ?? false;
   const baldeProduct = products.find((p) => p.code === 'balde');
   const otherProducts = products.filter((p) => p.code !== 'balde');
+  const baldeAdjustmentFor = (r: LedgerRow) => (r.items[baldeProduct?.id ?? '']?.adjustment ?? 0)
+    + (d[r.accountId]?.baldeAdjustment ?? 0);
+  const baldeQuantityFor = (r: LedgerRow) => baldeProduct
+    ? val(r, baldeProduct) + baldeAdjustmentFor(r)
+    : 0;
   const rowCharges = useMemo(() => new Map(rows.map((r) => [r.accountId, Math.round(products.reduce((sum, p) => {
-    const v = val(r, p);
+    const v = val(r, p) + (p.code === 'balde' ? baldeAdjustmentFor(r) : 0);
     const price = r.items[p.id]?.price ?? Number(p.current_price);
     return sum + (p.pricing_mode === 'manual_amount' ? lineAmount({ mode: 'manual_amount', amount: v }) : lineAmount({ mode: 'unit_price', quantity: v, unitPrice: price ?? 0 }));
   }, 0) * 100) / 100])), [rows, products, d]);
@@ -195,7 +200,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     </span>
   ) : null;
   const totalPrevious = rows.reduce((sum, r) => sum + opening(r), 0);
-  const totalBalde = baldeProduct ? rows.reduce((sum, r) => sum + val(r, baldeProduct), 0) : 0;
+  const totalBalde = baldeProduct ? rows.reduce((sum, r) => sum + baldeQuantityFor(r), 0) : 0;
   const totalOutstanding = rows.reduce((sum, r) => {
     return sum + computeAccount({
       previousBalance: opening(r),
@@ -223,16 +228,31 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       ...(isHistorical ? { paymentTotal: 0 } : {}),
       mark: false,
       opening: 0,
+      ...(baldeProduct && baldeAdjustmentFor(r) !== 0
+        ? { baldeAdjustment: -(r.items[baldeProduct.id]?.adjustment ?? 0) }
+        : {}),
     }));
     setMsg(`Cleared fields for ${r.name}. Save the row or all changes to apply.`);
   };
   const stepBalde = (r: LedgerRow, delta: number) => {
     if (!baldeProduct) return;
     try {
-      updateValue(r, baldeProduct, String(adjustBalde(val(r, baldeProduct), delta)));
+      adjustBalde(baldeQuantityFor(r), delta);
+      const savedQuantity = r.items[baldeProduct.id]?.value ?? 0;
+      const savedAdjustment = r.items[baldeProduct.id]?.adjustment ?? 0;
+      adjustBalde(savedQuantity + savedAdjustment + (d[r.accountId]?.baldeAdjustment ?? 0), delta);
+      edit(r, (state) => ({ ...state, baldeAdjustment: (state.baldeAdjustment ?? 0) + delta }));
     } catch (error) {
       setMsg(error instanceof Error ? error.message : 'Invalid Balde adjustment');
     }
+  };
+  const updateBaldeOrder = (r: LedgerRow, raw: string) => {
+    if (!baldeProduct) return;
+    const next = raw === '' ? 0 : Number(raw);
+    const savedAdjustment = r.items[baldeProduct.id]?.adjustment ?? 0;
+    if (!Number.isFinite(next) || next < 0 || !Number.isInteger(next * 4)) return;
+    if (next + savedAdjustment < 0 || next + baldeAdjustmentFor(r) < 0) return;
+    updateValue(r, baldeProduct, raw);
   };
   const baldeStepButtons = (r: LedgerRow, balde: number) => (
     <span className="balde-step-buttons">
@@ -254,7 +274,11 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           ? periodId
             ? await saveHistoricalEntries(periodId, [{
               accountId: r.accountId,
-              values: x.vals,
+                values: {
+                  ...x.vals,
+                  ...(x.baldeAdjustment && baldeProduct ? { [baldeProduct.id]: val(r, baldeProduct) } : {}),
+                },
+                ...(x.baldeAdjustment ? { baldeAdjustment: x.baldeAdjustment } : {}),
               markChange: markedChangeFor(r),
               ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
               ...(paymentTotalDraft(r, x) !== undefined ? { paymentTotal: paymentTotalDraft(r, x) } : {}),
@@ -262,7 +286,11 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
             : { error: 'The historical period is missing. Reload the page before saving.' }
           : await saveEntries([{
             accountId: r.accountId,
-            values: x.vals,
+            values: {
+              ...x.vals,
+              ...(x.baldeAdjustment && baldeProduct ? { [baldeProduct.id]: val(r, baldeProduct) } : {}),
+            },
+            ...(x.baldeAdjustment ? { baldeAdjustment: x.baldeAdjustment } : {}),
             payment: x.payment,
             markChange: x.mark,
             ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
@@ -301,7 +329,13 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           const row = rows.find((item) => item.accountId === accountId);
           return {
             accountId,
-            values: draft.vals,
+            values: {
+              ...draft.vals,
+              ...(draft.baldeAdjustment && baldeProduct && row
+                ? { [baldeProduct.id]: val(row, baldeProduct) }
+                : {}),
+            },
+            ...(draft.baldeAdjustment ? { baldeAdjustment: draft.baldeAdjustment } : {}),
             markChange: draft.mark,
             ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
             ...(row && paymentTotalDraft(row, draft) !== undefined
@@ -309,12 +343,25 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
               : {}),
           };
         });
+        const currentEntries = entries.map(([accountId, draft]) => {
+          const row = rows.find((item) => item.accountId === accountId);
+          return {
+            accountId,
+            values: {
+              ...draft.vals,
+              ...(draft.baldeAdjustment && baldeProduct && row
+                ? { [baldeProduct.id]: val(row, baldeProduct) }
+                : {}),
+            },
+            ...(draft.baldeAdjustment ? { baldeAdjustment: draft.baldeAdjustment } : {}),
+            payment: draft.payment,
+            markChange: draft.mark,
+            ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
+          };
+        });
         const result = isHistorical && historicalPeriodId
           ? await saveHistoricalEntries(historicalPeriodId, historicalEntries)
-          : await saveEntries(entries.map(([accountId, draft]) => ({
-            accountId, values: draft.vals, payment: draft.payment, markChange: draft.mark,
-            ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
-          })));
+          : await saveEntries(currentEntries);
         if (result.error) return setMsg(result.error);
         setD((current) => {
           const next = { ...current };
@@ -399,6 +446,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
               ? a.potentialOverpayment
               : Math.max(a.potentialOverpayment - Math.max(r.paid - a.overallBalance, 0), 0);
             const balde = baldeProduct ? val(r, baldeProduct) : 0;
+            const baldeTotal = baldeQuantityFor(r);
+            const baldeAdjustment = baldeAdjustmentFor(r);
             const baldeUnitPrice = baldeProduct
               ? r.items[baldeProduct.id]?.price ?? baldeProduct.current_price
               : null;
@@ -432,10 +481,14 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                   {baldeProduct && <div className="ledger-product-field">
                     <span>Balde <small>{money(baldeUnitPrice ?? 0)} / unit</small></span>
                     <span className="balde-input-wrap">
+                      <span className="balde-order-caption">Original order</span>
                       <input className="inp" type="number" min={0} step={0.25} inputMode="decimal"
-                        aria-label={`Balde quantity for ${r.name}`} value={inputValue(balde)} disabled={pending}
-                        onChange={(e) => updateValue(r, baldeProduct, e.target.value)} />
-                      {baldeStepButtons(r, balde)}
+                        aria-label={`Original Balde order for ${r.name}`} value={inputValue(balde)} disabled={pending}
+                        onChange={(e) => updateBaldeOrder(r, e.target.value)} />
+                      {baldeStepButtons(r, baldeTotal)}
+                      <span className="balde-adjustment-summary">
+                        Adjustment {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)} · Total {quantity(baldeTotal)}
+                      </span>
                     </span>
                   </div>}
                   {otherProducts.map((p) => (
@@ -516,18 +569,23 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                     <td key={product.id}>
                       {product.code === 'balde'
                         ? <div className="ledger-balde-table-control">
+                            <span className="balde-order-caption">Original</span>
                             <input
                               className="inp ledger-table-input"
                               type="number"
                               min={0}
                               step={0.25}
                               inputMode="decimal"
-                              aria-label={`Balde quantity for ${r.name}`}
+                              aria-label={`Original Balde order for ${r.name}`}
                               value={inputValue(val(r, product))}
-                              onChange={(event) => updateValue(r, product, event.target.value)}
+                              onChange={(event) => updateBaldeOrder(r, event.target.value)}
                               disabled={pending}
                             />
-                            {baldeStepButtons(r, val(r, product))}
+                            {baldeStepButtons(r, baldeQuantityFor(r))}
+                            <span className="balde-adjustment-summary">
+                              Adjustment {baldeAdjustmentFor(r) > 0 ? '+' : ''}{quantity(baldeAdjustmentFor(r))}
+                              {' · Total '}{quantity(baldeQuantityFor(r))}
+                            </span>
                           </div>
                         : <input
                             className="inp ledger-table-input"

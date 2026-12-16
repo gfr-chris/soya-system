@@ -349,6 +349,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .balde-input-wrap > .inp { min-width: 0; width: 100%; }
 .ledger-balde-table-control { display: grid; justify-items: center; gap: 4px; }
 .ledger-balde-table-control .ledger-table-input { width: 74px; }
+.balde-order-caption { color: var(--dim); text-align: center; font-size: .58rem; }
 .balde-step-buttons { display: flex; justify-content: center; gap: 6px; }
 .balde-step-buttons button {
   width: 34px; height: 28px; padding: 0; border: 1px solid var(--rim);
@@ -356,6 +357,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   font: 600 .85rem var(--mono); cursor: pointer;
 }
 .balde-step-buttons button:disabled { opacity: .35; cursor: not-allowed; }
+.balde-adjustment-summary { color: var(--mid); text-align: center; font-size: .62rem; }
 .ledger-customer-summary { display: flex; align-items: end; flex-wrap: wrap; gap: 10px 24px; padding-top: 10px; border-top: 1px solid var(--line); }
 .ledger-customer-summary > div,.ledger-change-field { display: grid; gap: 4px; }
 .ledger-customer-summary > div > span,.ledger-change-field > span,.ledger-payment-field > span {

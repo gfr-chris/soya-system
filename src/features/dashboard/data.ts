@@ -39,7 +39,8 @@ export async function loadDashboardSummary(sb: any): Promise<DashboardSummary> {
   const baldeQuantities: number[] = [];
   for (const row of rows) {
     const lines = products.map((product: any) => {
-      const value = row.items[product.id]?.value ?? 0;
+      const item = row.items[product.id];
+      const value = (item?.value ?? 0) + (product.code === 'balde' ? item?.adjustment ?? 0 : 0);
       return product.pricing_mode === 'manual_amount'
         ? { mode: 'manual_amount' as const, amount: value }
         : { mode: 'unit_price' as const, quantity: value, unitPrice: row.items[product.id]?.price ?? 0 };
@@ -50,7 +51,10 @@ export async function loadDashboardSummary(sb: any): Promise<DashboardSummary> {
       payment: row.paid,
       markedAsChange: false,
     }).newBalance;
-    if (balde) baldeQuantities.push(row.items[balde.id]?.value ?? 0);
+    if (balde) {
+      const item = row.items[balde.id];
+      baldeQuantities.push((item?.value ?? 0) + (item?.adjustment ?? 0));
+    }
     if (sago) sagoTotal += row.items[sago.id]?.value ?? 0;
   }
   const formulaValues = formula?.value_json ?? { multiplier: 1, adder: 0 };

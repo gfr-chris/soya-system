@@ -12,7 +12,13 @@ export default async function Reports() {
       <section className="table-scroll">
         <table className="t"><thead><tr><th>Customer</th><th>Previous</th><th>Charges</th><th>Paid</th><th>Balance</th></tr></thead>
           <tbody>{rows.map((r) => {
-            const c = currentCharges(products.map((p: any) => { const v = r.items[p.id]?.value ?? 0; return p.pricing_mode === 'manual_amount' ? { mode: 'manual_amount' as const, amount: v } : { mode: 'unit_price' as const, quantity: v, unitPrice: r.items[p.id]?.price ?? 0 }; }));
+            const c = currentCharges(products.map((p: any) => {
+              const item = r.items[p.id];
+              const v = (item?.value ?? 0) + (p.code === 'balde' ? item?.adjustment ?? 0 : 0);
+              return p.pricing_mode === 'manual_amount'
+                ? { mode: 'manual_amount' as const, amount: v }
+                : { mode: 'unit_price' as const, quantity: v, unitPrice: item?.price ?? 0 };
+            }));
             return <tr key={r.accountId}><td>{r.name}</td><td>{peso(r.opening)}</td><td>{peso(c)}</td><td>{peso(r.paid)}</td>
               <td className={computeAccount({ previousBalance: r.opening, charges: c, payment: r.paid, markedAsChange: false }).newBalance > 0 ? 'balance-owed' : ''}>{peso(computeAccount({ previousBalance: r.opening, charges: c, payment: r.paid, markedAsChange: false }).newBalance)}</td></tr>;
           })}</tbody>

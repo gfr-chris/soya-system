@@ -16,6 +16,13 @@ describe('full backup validation', () => {
     expect(validateBackupPackage(backup).counts.audit_logs).toBe(0);
   });
 
+  it('accepts the signed Balde adjustment field in ledger backups', () => {
+    const data = Object.fromEntries(BACKUP_TABLES.map((table) => [table, [] as unknown[]]));
+    data.ledger_items.push({ id: 'item', balde_adjustment: -0.25 });
+    const backup = packageFor(data);
+    expect(validateBackupPackage(backup).data.ledger_items[0].balde_adjustment).toBe(-0.25);
+  });
+
   it('rejects altered data when its checksum no longer matches', () => {
     const backup = packageFor();
     backup.data.customers.push({ id: 'changed' });
