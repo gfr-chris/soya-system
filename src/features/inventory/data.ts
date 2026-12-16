@@ -22,14 +22,18 @@ export function summarizeStockMovements(movements: Movement[]) {
 
 /** Stock comes only from saved opening/manual movements — never from customer sales. */
 export async function loadStock(sb: any) {
-  const [{ data: prods }, { data: mv }] = await Promise.all([
-    sb.from('products').select('id,code,name,reorder_threshold').eq('stock_tracked', true).order('sort_order'),
-    sb.from('inventory_movements').select('product_id,quantity_delta,created_at'),
-  ]);
-  const summaries = summarizeStockMovements(mv ?? []);
-  return (prods ?? []).map((p: any) => {
-    const movement = summaries.get(p.id);
-    const count = movement?.count ?? null;
-    return { ...p, count, last: movement?.last ?? null, status: stockStatus(p.code, count, Number(p.reorder_threshold ?? 0)) };
+  const { data, error } = await sb.rpc('inventory_stock_summary');
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((product: any) => {
+    const count = product.stock_count === null ? null : Number(product.stock_count);
+    return {
+      id: product.product_id,
+      code: product.code,
+      name: product.name,
+      reorder_threshold: product.reorder_threshold,
+      count,
+      last: product.last_movement,
+      status: stockStatus(product.code, count, Number(product.reorder_threshold ?? 0)),
+    };
   });
 }

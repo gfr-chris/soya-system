@@ -17,7 +17,8 @@ restore intentionally replaces business data, so use only after validating the p
 through later periods, appending corrected snapshot revisions and updating the current open-period carry-forward.
 Apply it after migrations `0001`–`0009` and before deploying the historical-ledger UI.
 `0011_bulk_customer_management.sql` adds atomic bulk customer creation and archiving. Apply it after `0010` before
-deploying the bulk customer-management UI.
+deploying the bulk customer-management UI. `0012_dashboard_inventory_summaries.sql` adds RLS-respecting database
+aggregates used by the dashboard and inventory views; apply it after `0011` before deploying the optimized loaders.
 
 Full backup version 2 includes profile/role metadata but no Auth credentials. Restore is Owner-only and requires the
 backup's profile IDs to exist in the same Supabase Auth project.
