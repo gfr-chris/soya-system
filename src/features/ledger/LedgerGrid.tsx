@@ -1,13 +1,15 @@
 'use client';
 import { useEffect, useMemo, useRef, useState, useTransition, type DragEvent } from 'react';
-import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
+import {
+  adjustBalde, computeAccount, lineAmount, parseBaldeOrderInput, summarizeBaldeDistribution,
+} from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveEntries, saveHistoricalEntries } from './actions';
 import type { LedgerRow } from './data';
 import { moveCustomerInOrder, orderLedgerRows, type LedgerSortMode } from './order';
 
 type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 'manual_amount'; current_price: number | null };
-type D = { vals: Record<string, number>; payment: number; paymentTotal?: number; mark: boolean; opening?: number; baldeAdjustment?: number };
+type D = { vals: Record<string, number>; payment: number; paymentTotal?: number; mark: boolean; opening?: number; baldeAdjustment?: number; baldeOrderInput?: string };
 type Formula = { multiplier: number; adder: number };
 type LedgerView = 'cards' | 'table';
 type BusyAction = { kind: 'row'; accountId: string } | { kind: 'all' } | null;
@@ -106,6 +108,17 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const baldeQuantityFor = (r: LedgerRow) => baldeProduct
     ? val(r, baldeProduct) + baldeAdjustmentFor(r)
     : 0;
+  const baldeOrderInputValue = (r: LedgerRow, product: P) =>
+    d[r.accountId]?.baldeOrderInput ?? String(inputValue(val(r, product)));
+  const baldeOrderInputIsInvalid = (r: LedgerRow) => {
+    const raw = d[r.accountId]?.baldeOrderInput;
+    if (raw === undefined || !baldeProduct) return false;
+    const next = parseBaldeOrderInput(raw);
+    if (next === null) return true;
+    const savedAdjustment = r.items[baldeProduct.id]?.adjustment ?? 0;
+    return next + savedAdjustment < 0 || next + baldeAdjustmentFor(r) < 0;
+  };
+  const baldeOrderInputError = 'Balde initial order must use 0.25 increments and cannot make the total negative.';
   const rowCharges = useMemo(() => new Map(rows.map((r) => [r.accountId, Math.round(products.reduce((sum, p) => {
     const v = val(r, p) + (p.code === 'balde' ? baldeAdjustmentFor(r) : 0);
     const price = r.items[p.id]?.price ?? Number(p.current_price);
@@ -200,7 +213,11 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     </span>
   ) : null;
   const totalPrevious = rows.reduce((sum, r) => sum + opening(r), 0);
-  const totalBalde = baldeProduct ? rows.reduce((sum, r) => sum + baldeQuantityFor(r), 0) : 0;
+  const baldeDistribution = summarizeBaldeDistribution(rows.map((r) => ({
+    initialOrder: baldeProduct ? val(r, baldeProduct) : 0,
+    adjustment: baldeProduct ? baldeAdjustmentFor(r) : 0,
+  })));
+  const totalBalde = baldeDistribution.initialTotal;
   const totalOutstanding = rows.reduce((sum, r) => {
     return sum + computeAccount({
       previousBalance: opening(r),
@@ -228,6 +245,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       ...(isHistorical ? { paymentTotal: 0 } : {}),
       mark: false,
       opening: 0,
+      baldeOrderInput: '',
       ...(baldeProduct && baldeAdjustmentFor(r) !== 0
         ? { baldeAdjustment: -(r.items[baldeProduct.id]?.adjustment ?? 0) }
         : {}),
@@ -236,6 +254,10 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   };
   const stepBalde = (r: LedgerRow, delta: number) => {
     if (!baldeProduct) return;
+    if (baldeOrderInputIsInvalid(r)) {
+      setMsg(baldeOrderInputError);
+      return;
+    }
     try {
       adjustBalde(baldeQuantityFor(r), delta);
       const savedQuantity = r.items[baldeProduct.id]?.value ?? 0;
@@ -248,11 +270,16 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   };
   const updateBaldeOrder = (r: LedgerRow, raw: string) => {
     if (!baldeProduct) return;
-    const next = raw === '' ? 0 : Number(raw);
+    const next = parseBaldeOrderInput(raw);
     const savedAdjustment = r.items[baldeProduct.id]?.adjustment ?? 0;
-    if (!Number.isFinite(next) || next < 0 || !Number.isInteger(next * 4)) return;
-    if (next + savedAdjustment < 0 || next + baldeAdjustmentFor(r) < 0) return;
-    updateValue(r, baldeProduct, raw);
+    const canApply = next !== null
+      && next + savedAdjustment >= 0
+      && next + baldeAdjustmentFor(r) >= 0;
+    edit(r, (state) => ({
+      ...state,
+      baldeOrderInput: raw,
+      ...(canApply ? { vals: { ...state.vals, [baldeProduct.id]: next } } : {}),
+    }));
   };
   const baldeStepButtons = (r: LedgerRow, balde: number) => (
     <span className="balde-step-buttons">
@@ -264,6 +291,10 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const save = (r: LedgerRow) => {
     const x = d[r.accountId];
     if (!x) return;
+    if (baldeOrderInputIsInvalid(r)) {
+      setMsg(baldeOrderInputError);
+      return;
+    }
     setMsg(`Saving ${r.name}…`);
     setSavedAll(false);
     setSavedAccountId(null);
@@ -309,6 +340,11 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
 
   const saveAll = () => {
     const entries = Object.entries(d);
+    const invalidBaldeRow = rows.find(baldeOrderInputIsInvalid);
+    if (invalidBaldeRow) {
+      setMsg(`${invalidBaldeRow.name}: ${baldeOrderInputError}`);
+      return;
+    }
     const accountIds = new Set(rows.map((row) => row.accountId));
     if (entries.some(([accountId]) => !accountIds.has(accountId))) {
       setMsg('A customer entry is no longer in this period. Reload the ledger before saving.');
@@ -481,13 +517,14 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                   {baldeProduct && <div className="ledger-product-field">
                     <span>Balde <small>{money(baldeUnitPrice ?? 0)} / unit</small></span>
                     <span className="balde-input-wrap">
-                      <span className="balde-order-caption">Original order</span>
-                      <input className="inp" type="number" min={0} step={0.25} inputMode="decimal"
-                        aria-label={`Original Balde order for ${r.name}`} value={inputValue(balde)} disabled={pending}
+                      <span className="balde-order-caption">Initial order (N)</span>
+                      <input className="inp" type="text" inputMode="decimal"
+                        aria-label={`Initial Balde order for ${r.name}`} value={baldeOrderInputValue(r, baldeProduct)}
+                        aria-invalid={baldeOrderInputIsInvalid(r) || undefined} disabled={pending}
                         onChange={(e) => updateBaldeOrder(r, e.target.value)} />
                       {baldeStepButtons(r, baldeTotal)}
                       <span className="balde-adjustment-summary">
-                        Adjustment {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)} · Total {quantity(baldeTotal)}
+                        Surplus/shortage (n): {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)} · Distributed (N+n): {quantity(baldeTotal)}
                       </span>
                     </span>
                   </div>}
@@ -569,22 +606,21 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                     <td key={product.id}>
                       {product.code === 'balde'
                         ? <div className="ledger-balde-table-control">
-                            <span className="balde-order-caption">Original</span>
+                            <span className="balde-order-caption">Initial N</span>
                             <input
                               className="inp ledger-table-input"
-                              type="number"
-                              min={0}
-                              step={0.25}
+                              type="text"
                               inputMode="decimal"
-                              aria-label={`Original Balde order for ${r.name}`}
-                              value={inputValue(val(r, product))}
+                              aria-label={`Initial Balde order for ${r.name}`}
+                              value={baldeOrderInputValue(r, product)}
+                              aria-invalid={baldeOrderInputIsInvalid(r) || undefined}
                               onChange={(event) => updateBaldeOrder(r, event.target.value)}
                               disabled={pending}
                             />
                             {baldeStepButtons(r, baldeQuantityFor(r))}
                             <span className="balde-adjustment-summary">
-                              Adjustment {baldeAdjustmentFor(r) > 0 ? '+' : ''}{quantity(baldeAdjustmentFor(r))}
-                              {' · Total '}{quantity(baldeQuantityFor(r))}
+                              n (surplus/shortage): {baldeAdjustmentFor(r) > 0 ? '+' : ''}{quantity(baldeAdjustmentFor(r))}
+                              {' · Distributed (N+n): '}{quantity(baldeQuantityFor(r))}
                             </span>
                           </div>
                         : <input
@@ -652,13 +688,18 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       )}
       {showFormula && <section className="soya-formula-card">
         <div className="soya-formula">
-          <span>Total Balde: <strong>{quantity(totalBalde)}</strong></span>
+          <span>Total Balde (initial orders, N): <strong>{quantity(totalBalde)}</strong></span>
           <span className="formula-separator">|</span>
           <span>
             Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} =
             {' '}<strong className="formula-result">{quantity(formula.multiplier * totalBalde + formula.adder)}</strong>
           </span>
         </div>
+        <p className="soya-formula-note">
+          Distribution variance (n): {baldeDistribution.surplus === 0 && baldeDistribution.shortage === 0
+            ? 'none recorded'
+            : `Surplus ${quantity(baldeDistribution.surplus)} · Shortage ${quantity(baldeDistribution.shortage)}`}
+        </p>
       </section>}
     </div>
   );

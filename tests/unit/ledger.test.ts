@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  adjustBalde, carryForward, computeAccount, currentCharges, isStockTracked, lineAmount, stockStatus,
+  adjustBalde, carryForward, computeAccount, currentCharges, isStockTracked, lineAmount,
+  parseBaldeOrderInput, stockStatus, summarizeBaldeDistribution,
 } from '@/lib/domain/ledger';
 
 const acct = (previousBalance: number, charges: number, payment: number, markedAsChange = false) =>
@@ -60,6 +61,21 @@ describe('Balde adjustment', () => {
   it('rejects going below zero or off-step deltas', () => {
     expect(() => adjustBalde(0.25, -0.5)).toThrow();
     expect(() => adjustBalde(1, 0.1)).toThrow();
+  });
+  it('parses decimal order input without losing the fractional part', () => {
+    expect(parseBaldeOrderInput('1.5')).toBe(1.5);
+    expect(parseBaldeOrderInput('1.')).toBe(1);
+    expect(parseBaldeOrderInput('.5')).toBe(0.5);
+    expect(parseBaldeOrderInput('1,5')).toBe(1.5);
+    expect(parseBaldeOrderInput('')).toBe(0);
+    expect(parseBaldeOrderInput('1.3')).toBeNull();
+  });
+  it('keeps the order total separate from aggregate surplus and shortage', () => {
+    expect(summarizeBaldeDistribution([
+      { initialOrder: 1.5, adjustment: 0.25 },
+      { initialOrder: 2, adjustment: -0.5 },
+      { initialOrder: 0.75, adjustment: 0 },
+    ])).toEqual({ initialTotal: 4.25, surplus: 0.25, shortage: 0.5 });
   });
 });
 

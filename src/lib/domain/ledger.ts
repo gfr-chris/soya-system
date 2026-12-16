@@ -66,6 +66,24 @@ export function adjustBalde(current: number, delta: number): number {
   return next;
 }
 
+export function parseBaldeOrderInput(raw: string): number | null {
+  const normalized = raw.trim().replace(',', '.');
+  if (normalized === '') return 0;
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)) return null;
+  const quantity = Number(normalized);
+  return Number.isFinite(quantity) && quantity >= 0 && Number.isInteger(quantity * 4)
+    ? quantity
+    : null;
+}
+
+export function summarizeBaldeDistribution(items: Array<{ initialOrder: number; adjustment: number }>) {
+  return items.reduce((totals, item) => ({
+    initialTotal: totals.initialTotal + item.initialOrder,
+    surplus: totals.surplus + Math.max(item.adjustment, 0),
+    shortage: totals.shortage + Math.max(-item.adjustment, 0),
+  }), { initialTotal: 0, surplus: 0, shortage: 0 });
+}
+
 export type StockStatus = 'ok' | 'low' | 'out' | 'not_tracked';
 
 /** Uses only an explicitly saved count; never derived from customer sales. */

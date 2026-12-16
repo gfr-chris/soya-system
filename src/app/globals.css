@@ -474,6 +474,7 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .soya-formula strong { color: var(--accent); font-family: var(--mono); }
 .formula-separator { color: var(--dim); }
 .soya-formula .formula-result { color: var(--attention); }
+.soya-formula-note { margin: 7px 0 0; color: var(--mid); text-align: center; font-size: .7rem; }
 .new-balance.balance-owed { color: var(--critical); }
 
 body:has(.app-shell) { font-size: 14px; }
