@@ -228,6 +228,13 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   }, 0);
   const money = (amount: number) => peso(Math.round(amount * 100) / 100);
   const quantity = (amount: number) => amount.toLocaleString('en-PH', { maximumFractionDigits: 2 });
+  const baldeVarianceNote = baldeDistribution.netAdjustment > 0
+    ? `Surplus +${quantity(baldeDistribution.surplus)}`
+    : baldeDistribution.netAdjustment < 0
+      ? `Shortage ${quantity(baldeDistribution.shortage)}`
+      : baldeDistribution.hasAdjustments
+        ? 'Transfers balance; no net surplus or shortage'
+        : 'No surplus or shortage recorded';
   const inputValue = (amount: number) => amount || '';
   const updateValue = (r: LedgerRow, p: P, raw: string) => {
     const next = raw === '' ? 0 : Number(raw);
@@ -524,7 +531,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                         onChange={(e) => updateBaldeOrder(r, e.target.value)} />
                       {baldeStepButtons(r, baldeTotal)}
                       <span className="balde-adjustment-summary">
-                        Surplus/shortage (n): {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)} · Distributed (N+n): {quantity(baldeTotal)}
+                        Adjustment (n): {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)} · Distributed (N+n): {quantity(baldeTotal)}
                       </span>
                     </span>
                   </div>}
@@ -619,7 +626,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                             />
                             {baldeStepButtons(r, baldeQuantityFor(r))}
                             <span className="balde-adjustment-summary">
-                              n (surplus/shortage): {baldeAdjustmentFor(r) > 0 ? '+' : ''}{quantity(baldeAdjustmentFor(r))}
+                              Adjustment (n): {baldeAdjustmentFor(r) > 0 ? '+' : ''}{quantity(baldeAdjustmentFor(r))}
                               {' · Distributed (N+n): '}{quantity(baldeQuantityFor(r))}
                             </span>
                           </div>
@@ -696,9 +703,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           </span>
         </div>
         <p className="soya-formula-note">
-          Distribution variance (n): {baldeDistribution.surplus === 0 && baldeDistribution.shortage === 0
-            ? 'none recorded'
-            : `Surplus ${quantity(baldeDistribution.surplus)} · Shortage ${quantity(baldeDistribution.shortage)}`}
+          Net distribution variance: {baldeVarianceNote}
         </p>
       </section>}
     </div>
