@@ -382,12 +382,32 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--glass);
+  scrollbar-width: none;
+}
+.ledger-table-scroll::-webkit-scrollbar { display: none; }
+.ledger-scrollbar-bottom-space { height: 14px; }
+.ledger-bottom-scroll {
+  position: fixed;
+  z-index: 50;
+  bottom: env(safe-area-inset-bottom, 0px);
+  left: 50%;
+  width: min(calc(100vw - clamp(28px, 4.4vw, 68px)), 1612px);
+  height: 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  transform: translateX(-50%);
+  border: 1px solid var(--glass-edge);
+  border-bottom: 0;
+  border-radius: 9px 9px 0 0;
+  background: var(--deep);
+  box-shadow: 0 -4px 16px var(--shadow);
   scrollbar-color: var(--accent) var(--deep);
   scrollbar-width: thin;
 }
-.ledger-table-scroll::-webkit-scrollbar { height: 10px; }
-.ledger-table-scroll::-webkit-scrollbar-track { background: var(--deep); }
-.ledger-table-scroll::-webkit-scrollbar-thumb { border: 2px solid var(--deep); border-radius: 999px; background: var(--accent); }
+.ledger-bottom-scroll::-webkit-scrollbar { height: 10px; }
+.ledger-bottom-scroll::-webkit-scrollbar-track { background: var(--deep); }
+.ledger-bottom-scroll::-webkit-scrollbar-thumb { border: 2px solid var(--deep); border-radius: 999px; background: var(--accent); }
+.ledger-bottom-scroll-content { height: 1px; }
 .ledger-grid-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: .75rem; }
 .ledger-grid-table th,.ledger-grid-table td {
   min-width: 86px; padding: 7px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap;
@@ -692,6 +712,7 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .ledger-grid-table th,.ledger-grid-table td { min-width: 76px; padding: 6px; }
   .ledger-table-customer { min-width: 225px; }
   .ledger-table-input { width: 74px; min-height: 40px; font-size: 16px; }
+  .ledger-bottom-scroll { width: calc(100vw - 20px); }
   .soya-formula-card { padding: 10px; }
   .soya-formula { justify-content: flex-start; font-size: .78rem; }
   .t th,.t td { min-width: 82px; padding: 8px 7px; }

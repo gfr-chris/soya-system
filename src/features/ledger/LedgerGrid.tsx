@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState, useTransition, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition, type DragEvent } from 'react';
 import { adjustBalde, computeAccount, lineAmount } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { saveEntries, saveHistoricalEntries } from './actions';
@@ -39,6 +39,10 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const [savedAll, setSavedAll] = useState(false);
   const [savedAccountId, setSavedAccountId] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const bottomScrollRef = useRef<HTMLDivElement>(null);
+  const bottomScrollContentRef = useRef<HTMLDivElement>(null);
   const isHistorical = mode === 'historical';
   const dirty = Object.keys(d).length > 0;
 
@@ -104,6 +108,46 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   }, 0) * 100) / 100])), [rows, products, d]);
   const orderedRows = useMemo(() => orderLedgerRows(rows, sortMode, customOrder), [rows, sortMode, customOrder]);
   const visibleRows = orderedRows.filter((r) => r.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  useEffect(() => {
+    if (view !== 'table') return;
+    const tableScroll = tableScrollRef.current;
+    const bottomScroll = bottomScrollRef.current;
+    const bottomContent = bottomScrollContentRef.current;
+    if (!tableScroll) return;
+
+    const updateScrollWidth = () => {
+      const overflowing = tableScroll.scrollWidth > tableScroll.clientWidth;
+      setHasHorizontalOverflow(overflowing);
+      if (bottomContent) {
+        bottomContent.style.width = `${Math.max(tableScroll.scrollWidth, tableScroll.clientWidth)}px`;
+      }
+    };
+    const syncBottomFromTable = () => {
+      if (bottomScroll && bottomScroll.scrollLeft !== tableScroll.scrollLeft) {
+        bottomScroll.scrollLeft = tableScroll.scrollLeft;
+      }
+    };
+    const syncTableFromBottom = () => {
+      if (bottomScroll && tableScroll.scrollLeft !== bottomScroll.scrollLeft) {
+        tableScroll.scrollLeft = bottomScroll.scrollLeft;
+      }
+    };
+    updateScrollWidth();
+    tableScroll.addEventListener('scroll', syncBottomFromTable, { passive: true });
+    bottomScroll?.addEventListener('scroll', syncTableFromBottom, { passive: true });
+    window.addEventListener('resize', updateScrollWidth);
+    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateScrollWidth);
+    resizeObserver?.observe(tableScroll);
+    const table = tableScroll.querySelector('table');
+    if (table) resizeObserver?.observe(table);
+
+    return () => {
+      tableScroll.removeEventListener('scroll', syncBottomFromTable);
+      bottomScroll?.removeEventListener('scroll', syncTableFromBottom);
+      window.removeEventListener('resize', updateScrollWidth);
+      resizeObserver?.disconnect();
+    };
+  }, [view, products.length, visibleRows.length, hasHorizontalOverflow]);
   const totalSales = rows.reduce((sum, r) => sum + (rowCharges.get(r.accountId) ?? 0), 0);
   const totalPayments = rows.reduce((sum, r) => sum + paymentFor(r), 0);
   const opening = (r: LedgerRow) => d[r.accountId]?.opening ?? r.opening;
@@ -428,7 +472,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           })}
         </div>
       ) : (
-        <div className="ledger-table-scroll">
+        <>
+        <div ref={tableScrollRef} className="ledger-table-scroll">
           <table className="ledger-grid-table">
             <thead><tr>
               <th><span className="ledger-column-label customer-column-label">Customer</span></th>
@@ -517,6 +562,17 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
             })}</tbody>
           </table>
         </div>
+        {hasHorizontalOverflow && <div className="ledger-scrollbar-bottom-space" aria-hidden="true" />}
+        {hasHorizontalOverflow && <div
+          ref={bottomScrollRef}
+          className="ledger-bottom-scroll"
+          role="region"
+          aria-label="Scroll ledger columns horizontally"
+          tabIndex={0}
+        >
+          <div ref={bottomScrollContentRef} className="ledger-bottom-scroll-content" />
+        </div>}
+        </>
       )}
       {showFormula && <section className="soya-formula-card">
         <div className="soya-formula">
