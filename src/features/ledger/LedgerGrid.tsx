@@ -432,13 +432,32 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       return;
     }
     try {
+      const currentOrder = val(r, baldeProduct);
+      const minimumOrder = Math.max(0, -baldeAdjustmentFor(r));
+      const nextOrder = adjustBalde(currentOrder, delta);
+      if (delta < 0 && nextOrder < minimumOrder) return;
+      edit(r, (state) => ({
+        ...state,
+        vals: { ...state.vals, [baldeProduct.id]: nextOrder },
+        baldeOrderInput: String(nextOrder),
+      }));
+    } catch (error) {
+      setMsg(error instanceof Error ? error.message : 'Could not update the initial Balde order.');
+    }
+  };
+  const stepBaldeAdjustment = (r: LedgerRow, delta: number) => {
+    if (!baldeProduct || baldeOrderInputIsInvalid(r)) {
+      setMsg(baldeOrderInputError);
+      return;
+    }
+    try {
       adjustBalde(baldeQuantityFor(r), delta);
       const savedQuantity = r.items[baldeProduct.id]?.value ?? 0;
       const savedAdjustment = r.items[baldeProduct.id]?.adjustment ?? 0;
       adjustBalde(savedQuantity + savedAdjustment + (d[r.accountId]?.baldeAdjustment ?? 0), delta);
       edit(r, (state) => ({ ...state, baldeAdjustment: (state.baldeAdjustment ?? 0) + delta }));
     } catch (error) {
-      setMsg(error instanceof Error ? error.message : 'Invalid Balde adjustment');
+      setMsg(error instanceof Error ? error.message : 'Could not update the Balde distribution adjustment.');
     }
   };
   const updateBaldeOrder = (r: LedgerRow, raw: string) => {
@@ -454,10 +473,35 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       ...(canApply ? { vals: { ...state.vals, [baldeProduct.id]: next } } : {}),
     }));
   };
-  const baldeStepButtons = (r: LedgerRow, balde: number) => (
-    <span className="balde-step-buttons">
-      <button type="button" aria-label={`Subtract 0.25 Balde for ${r.name}`} disabled={pending || balde < 0.25} onClick={() => stepBalde(r, -0.25)}>−</button>
-      <button type="button" aria-label={`Add 0.25 Balde for ${r.name}`} disabled={pending} onClick={() => stepBalde(r, 0.25)}>+</button>
+  const baldeStepButtons = (r: LedgerRow) => {
+    const initialOrder = baldeProduct ? val(r, baldeProduct) : 0;
+    const minimumOrder = Math.max(0, -baldeAdjustmentFor(r));
+    const invalidOrder = baldeOrderInputIsInvalid(r);
+    return (
+      <span className="balde-step-buttons">
+        <button type="button" className="balde-step-decrease"
+          aria-label={`Decrease initial Balde order for ${r.name}`}
+          title={`Decrease initial order by 0.25; minimum ${quantity(minimumOrder)}`}
+          disabled={pending || invalidOrder || initialOrder - 0.25 < minimumOrder}
+          onClick={() => stepBalde(r, -0.25)}>−</button>
+        <button type="button" className="balde-step-increase"
+          aria-label={`Increase initial Balde order for ${r.name}`}
+          title="Increase initial order by 0.25"
+          disabled={pending || invalidOrder}
+          onClick={() => stepBalde(r, 0.25)}>+</button>
+      </span>
+    );
+  };
+  const baldeAdjustmentButtons = (r: LedgerRow) => (
+    <span className="balde-adjustment-buttons" aria-label={`Adjust distributed Balde for ${r.name}`}>
+      <button type="button" aria-label={`Decrease distribution adjustment for ${r.name} by 0.25`}
+        title="Reduce distribution adjustment (n) by 0.25"
+        disabled={pending || baldeOrderInputIsInvalid(r) || baldeQuantityFor(r) < 0.25}
+        onClick={() => stepBaldeAdjustment(r, -0.25)}>−n</button>
+      <button type="button" aria-label={`Increase distribution adjustment for ${r.name} by 0.25`}
+        title="Increase distribution adjustment (n) by 0.25"
+        disabled={pending || baldeOrderInputIsInvalid(r)}
+        onClick={() => stepBaldeAdjustment(r, 0.25)}>+n</button>
     </span>
   );
 
@@ -754,13 +798,20 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                     <span>Balde <small>{money(baldeUnitPrice ?? 0)} / unit</small></span>
                     <span className="balde-input-wrap">
                       <span className="balde-order-caption">Initial order (N)</span>
-                      <input className="inp" type="text" inputMode="decimal"
+                      <input className="inp balde-initial-input" type="text" inputMode="decimal"
                         aria-label={`Initial Balde order for ${r.name}`} value={baldeOrderInputValue(r, baldeProduct)}
                         aria-invalid={baldeOrderInputIsInvalid(r) || undefined} disabled={pending}
                         onChange={(e) => updateBaldeOrder(r, e.target.value)} />
-                      {baldeStepButtons(r, baldeTotal)}
-                      <span className="balde-adjustment-summary">
-                        Adjustment (n): {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)} · Distributed (N+n): {quantity(baldeTotal)}
+                      {baldeStepButtons(r)}
+                      <div className="balde-adjustment-line">
+                        <span className="balde-adjustment-summary">
+                          Adjustment (n): {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)}
+                        </span>
+                        {baldeAdjustmentButtons(r)}
+                        <span className="balde-adjustment-summary">Distributed (N+n): {quantity(baldeTotal)}</span>
+                      </div>
+                      <span className="balde-step-help">
+                        − / + changes initial order by 0.25 · minimum {quantity(Math.max(0, -baldeAdjustment))}
                       </span>
                     </span>
                   </div>}
@@ -840,6 +891,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                 payment: paymentFor(r),
                 markedAsChange: markedChangeFor(r),
               });
+              const baldeAdjustment = baldeAdjustmentFor(r);
+              const baldeTotal = baldeQuantityFor(r);
               const paymentOverage = isHistorical
                 ? account.potentialOverpayment
                 : Math.max(account.potentialOverpayment - Math.max(r.paid - account.overallBalance, 0), 0);
@@ -858,9 +911,9 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                     <td key={product.id}>
                       {product.code === 'balde'
                         ? <div className="ledger-balde-table-control">
-                            <span className="balde-order-caption">Initial N</span>
+                            <span className="balde-order-caption">Initial order (N)</span>
                             <input
-                              className="inp ledger-table-input"
+                              className="inp ledger-table-input balde-initial-input"
                               type="text"
                               inputMode="decimal"
                               aria-label={`Initial Balde order for ${r.name}`}
@@ -869,10 +922,16 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                               onChange={(event) => updateBaldeOrder(r, event.target.value)}
                               disabled={pending}
                             />
-                            {baldeStepButtons(r, baldeQuantityFor(r))}
-                            <span className="balde-adjustment-summary">
-                              Adjustment (n): {baldeAdjustmentFor(r) > 0 ? '+' : ''}{quantity(baldeAdjustmentFor(r))}
-                              {' · Distributed (N+n): '}{quantity(baldeQuantityFor(r))}
+                            {baldeStepButtons(r)}
+                            <div className="balde-adjustment-line">
+                              <span className="balde-adjustment-summary">
+                                Adjustment (n): {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)}
+                              </span>
+                              {baldeAdjustmentButtons(r)}
+                              <span className="balde-adjustment-summary">Distributed (N+n): {quantity(baldeTotal)}</span>
+                            </div>
+                            <span className="balde-step-help">
+                              − / + Initial order · 0.25 steps · min {quantity(Math.max(0, -baldeAdjustmentFor(r)))}
                             </span>
                           </div>
                         : <input

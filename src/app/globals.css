@@ -373,17 +373,47 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-opening-field .inp { min-height: 36px; height: 36px; font: 500 .9rem var(--mono); }
 .balde-input-wrap { display: grid; gap: 5px; }
 .balde-input-wrap > .inp { min-width: 0; width: 100%; }
+.balde-initial-input { border-color: var(--accent); color: var(--text); font-weight: 700 !important; }
+.balde-initial-input:focus { border-color: var(--accent-strong); box-shadow: 0 0 0 3px var(--accent-wash); }
 .ledger-balde-table-control { display: grid; justify-items: center; gap: 4px; }
 .ledger-balde-table-control .ledger-table-input { width: 74px; }
-.balde-order-caption { color: var(--dim); text-align: center; font-size: .62rem; }
-.balde-step-buttons { display: flex; justify-content: center; gap: 6px; }
+.balde-order-caption { color: var(--mid); text-align: center; font-size: .68rem; font-weight: 700; }
+.balde-step-buttons { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .balde-step-buttons button {
-  width: 34px; height: 28px; padding: 0; border: 1px solid var(--rim);
-  border-radius: 5px; background: var(--accent-wash); color: var(--text);
-  font: 600 .85rem var(--mono); cursor: pointer;
+  display: grid; place-items: center;
+  width: 42px; height: 36px; padding: 0; border: 1px solid var(--accent-border);
+  border-radius: 8px; background: var(--lift); color: var(--text);
+  box-shadow: 0 2px 5px var(--shadow);
+  font: 700 1rem var(--mono); cursor: pointer;
+  transition: transform .15s ease, background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
 }
-.balde-step-buttons button:disabled { opacity: .35; cursor: not-allowed; }
+.balde-step-buttons .balde-step-decrease { border-color: var(--critical); background: var(--critical-wash); color: var(--critical); }
+.balde-step-buttons .balde-step-increase { border-color: var(--accent); background: var(--accent); color: var(--accent-contrast); }
+.balde-step-buttons button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 9px var(--shadow); }
+.balde-step-buttons button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.balde-step-buttons button:disabled { opacity: .38; cursor: not-allowed; box-shadow: none; }
+.balde-adjustment-line { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 6px; }
 .balde-adjustment-summary { color: var(--mid); text-align: center; font-size: .66rem; }
+.balde-adjustment-buttons { display: inline-flex; flex: 0 0 auto; gap: 3px; }
+.balde-adjustment-buttons button {
+  min-width: 31px; height: 26px; padding: 2px 4px;
+  border: 1px solid var(--rim); border-radius: 6px;
+  background: var(--lift); color: var(--mid);
+  font: 650 .58rem var(--mono); cursor: pointer;
+}
+.balde-adjustment-buttons button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-wash); }
+.balde-adjustment-buttons button:disabled { opacity: .4; cursor: not-allowed; }
+.balde-step-help { color: var(--accent-strong); text-align: center; font-size: .61rem; font-weight: 650; }
+.ledger-balde-table-control .balde-step-help { max-width: 190px; white-space: normal; line-height: 1.25; }
+.ledger-balde-table-control .balde-adjustment-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  max-width: 190px;
+  gap: 3px 5px;
+}
+.ledger-balde-table-control .balde-adjustment-summary { overflow-wrap: anywhere; text-align: left; white-space: normal; }
+.ledger-balde-table-control .balde-adjustment-summary:last-child { grid-column: 1 / -1; }
 .ledger-customer-summary { display: flex; align-items: end; flex-wrap: wrap; gap: 12px 26px; padding-top: 14px; border-top: 1px solid var(--line); }
 .ledger-customer-summary > div,.ledger-change-field { display: grid; gap: 4px; }
 .ledger-customer-summary > div > span,.ledger-change-field > span,.ledger-payment-field > span {
@@ -543,13 +573,17 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   .ledger-reference.is-compact .ledger-balde-table-control .balde-order-caption { text-align: left; }
   .ledger-reference.is-compact .ledger-balde-table-control .ledger-table-input { width: 64px; }
   .ledger-reference.is-compact .ledger-balde-table-control .balde-step-buttons { justify-content: flex-start; gap: 3px; }
-  .ledger-reference.is-compact .ledger-balde-table-control .balde-step-buttons button { width: 25px; height: 24px; }
+  .ledger-reference.is-compact .ledger-balde-table-control .balde-step-buttons button { width: 34px; height: 30px; }
   .ledger-reference.is-compact .ledger-balde-table-control .balde-adjustment-summary {
-    grid-column: 1 / -1;
     overflow: hidden;
     text-align: left;
     text-overflow: ellipsis;
     font-size: .58rem;
+  }
+  .ledger-reference.is-compact .ledger-balde-table-control .balde-step-help {
+    grid-column: 1 / -1;
+    text-align: left;
+    font-size: .56rem;
   }
 }
 .soya-formula-card {
