@@ -8,9 +8,10 @@ export default async function Settings() {
     sb.from('products').select('*').order('sort_order'), sb.from('app_settings').select('value_json').eq('key', 'soya_bean_formula').maybeSingle()]);
   const fm = f?.value_json ?? { multiplier: 1, adder: 0 };
   return (
-    <div className="grid max-w-xl gap-6">
+    <div className="page-stack settings-page">
+      <div className="page-heading"><div><p className="eyebrow">SYSTEM CONFIGURATION</p><h1>Settings</h1></div></div>
       <form action={savePrices} className="card grid gap-2">
-        <h2 className="font-bold">Prices & thresholds</h2>
+        <h2>Prices &amp; thresholds</h2>
         {(prods ?? []).map((p: any) => (
           <div key={p.id} className="flex items-center gap-2"><span className="w-40">{p.name}</span>
             {p.pricing_mode === 'unit_price' ? <input className="inp w-24" type="number" min={0} step="0.01" name={`price_${p.id}`} defaultValue={p.current_price ?? 0} aria-label={`${p.name} price`} /> : <em className="text-sm opacity-70">manual ₱ amount</em>}
