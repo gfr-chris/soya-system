@@ -291,10 +291,31 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-order-edit-toggle.is-selected { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-wash); }
 .ledger-sort-control { display: inline-flex; align-items: center; gap: 8px; color: var(--mid); font-size: .76rem; font-weight: 600; white-space: nowrap; }
 .ledger-sort-control .inp { width: auto; min-height: 36px; padding: 6px 9px; font-size: .78rem; }
+.ledger-density-control { display: inline-flex; align-items: center; gap: 8px; color: var(--mid); font-size: .76rem; font-weight: 600; white-space: nowrap; }
+.ledger-density-control .inp { width: auto; min-height: 36px; padding: 6px 9px; font-size: .78rem; }
 .ledger-view-toggle { display: inline-flex; gap: 4px; }
 .ledger-view-toggle .btn { min-height: 36px; padding: 6px 10px; }
 .ledger-view-toggle .btn.is-selected { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-wash); }
 .ledger-reference .save-status { font: .7rem var(--mono); }
+.ledger-unsaved-bar {
+  position: sticky;
+  z-index: 17;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  background: var(--table-head);
+  color: var(--text);
+  box-shadow: 0 8px 20px var(--shadow);
+  font-size: .76rem;
+  font-weight: 650;
+}
+.ledger-unsaved-bar .btn { min-height: 32px; padding: 5px 12px; font-size: .7rem; }
+.ledger-export-button { flex: 0 0 auto; }
 .ledger-actions,.ledger-save-actions { display: flex; align-items: center; gap: 8px; }
 .ledger-actions .btn,.ledger-save-actions .btn { min-height: 34px; padding: 6px 12px; font-size: .68rem; }
 .ledger-actions .btn.sec { border-color: var(--critical); color: var(--critical); }
@@ -397,6 +418,30 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   scrollbar-width: none;
 }
 .ledger-table-scroll::-webkit-scrollbar { display: none; }
+.ledger-sticky-header {
+  display: none;
+  position: fixed;
+  z-index: 18;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  background: var(--table-head);
+  box-shadow: 0 5px 14px var(--shadow);
+  pointer-events: auto;
+}
+.ledger-sticky-header.is-visible { display: block; }
+.ledger-sticky-header-inner { width: 100%; height: 100%; overflow: hidden; }
+.ledger-sticky-header .ledger-grid-table { table-layout: fixed; min-width: 0; border-spacing: 0; }
+.ledger-sticky-header .ledger-grid-table th {
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--table-head);
+  color: var(--mid);
+  font-size: .65rem;
+  font-weight: 700;
+  letter-spacing: .065em;
+  text-transform: uppercase;
+}
 .ledger-scrollbar-bottom-space { height: 14px; }
 .ledger-bottom-scroll {
   position: fixed;
@@ -424,6 +469,20 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-grid-table th,.ledger-grid-table td {
   min-width: 86px; padding: 9px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap;
 }
+.ledger-grid-table .ledger-table-number-heading { text-align: right; }
+.ledger-sort-heading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.ledger-sort-indicator { min-width: 10px; color: var(--accent); font: 700 .82rem var(--sans); }
+.ledger-sort-heading:hover .ledger-sort-indicator { color: var(--accent-strong); }
 .ledger-grid-table thead th {
   position: sticky; top: 0; z-index: 1; background: var(--table-head); color: var(--mid);
   border-bottom: 1px solid var(--line);
@@ -465,10 +524,34 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   color: var(--customer-column-text);
 }
 .ledger-table-clear { min-height: 28px; padding: 4px 7px; font-size: .62rem; }
-.ledger-table-input { width: 82px; min-height: 36px; padding: 6px; text-align: center; font: .82rem var(--mono); }
-.ledger-table-money { text-align: right !important; font: 600 .82rem var(--mono); }
+.ledger-table-input { width: 82px; min-height: 36px; padding: 6px; text-align: right; font: .82rem var(--mono); font-variant-numeric: tabular-nums; }
+.ledger-table-money { text-align: right !important; font: 600 .82rem var(--mono); font-variant-numeric: tabular-nums; }
 .ledger-table-save { min-height: 32px; padding: 5px 9px; font-size: .68rem; }
 .ledger-grid-table .balance-owed { color: var(--critical); }
+
+@media (min-width: 641px) {
+  .ledger-reference.is-compact .ledger-grid-table th,
+  .ledger-reference.is-compact .ledger-grid-table td { padding: 5px 7px; }
+  .ledger-reference.is-compact .ledger-table-input { min-height: 30px; height: 30px; padding: 3px 5px; }
+  .ledger-reference.is-compact .ledger-table-customer { min-width: 220px; }
+  .ledger-reference.is-compact .ledger-balde-table-control {
+    grid-template-columns: minmax(42px, auto) 64px auto;
+    align-items: center;
+    justify-items: stretch;
+    gap: 3px;
+  }
+  .ledger-reference.is-compact .ledger-balde-table-control .balde-order-caption { text-align: left; }
+  .ledger-reference.is-compact .ledger-balde-table-control .ledger-table-input { width: 64px; }
+  .ledger-reference.is-compact .ledger-balde-table-control .balde-step-buttons { justify-content: flex-start; gap: 3px; }
+  .ledger-reference.is-compact .ledger-balde-table-control .balde-step-buttons button { width: 25px; height: 24px; }
+  .ledger-reference.is-compact .ledger-balde-table-control .balde-adjustment-summary {
+    grid-column: 1 / -1;
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+    font-size: .58rem;
+  }
+}
 .soya-formula-card {
   padding: 15px 18px; border: 1px solid var(--glass-edge); border-radius: 12px;
   background: var(--glass);
@@ -716,6 +799,8 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .ledger-sort-control .inp { flex: 1; min-width: 0; }
   .ledger-view-toggle { margin-left: auto; }
   .ledger-save-actions { width: 100%; justify-content: space-between; }
+  .ledger-unsaved-bar { padding: 7px 9px; font-size: .68rem; }
+  .ledger-unsaved-bar .btn { flex: 0 0 auto; }
   .ledger-actions .btn { min-height: 27px; padding: 4px 9px; }
   .ledger-stats > div { min-width: 108px; gap: 5px; padding: 8px 10px; }
   .ledger-stats span { font-size: .58rem; }
@@ -733,6 +818,7 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .ledger-grid-table th,.ledger-grid-table td { min-width: 76px; padding: 6px; }
   .ledger-table-customer { min-width: 225px; }
   .ledger-table-input { width: 74px; min-height: 40px; font-size: 16px; }
+  .ledger-reference.is-compact .ledger-grid-table th,.ledger-reference.is-compact .ledger-grid-table td { padding: 4px; }
   .ledger-bottom-scroll { width: calc(100vw - 20px); }
   .soya-formula-card { padding: 10px; }
   .soya-formula { justify-content: flex-start; font-size: .78rem; }

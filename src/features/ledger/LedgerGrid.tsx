@@ -1,52 +1,102 @@
 'use client';
 import { useEffect, useMemo, useRef, useState, useTransition, type DragEvent } from 'react';
 import {
-  adjustBalde, computeAccount, lineAmount, parseBaldeOrderInput, summarizeBaldeDistribution,
+  adjustBalde, computeAccount, lineAmount, parseBaldeOrderInput,
 } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
+import { toCsv } from '@/lib/csv';
 import { saveEntries, saveHistoricalEntries } from './actions';
 import type { LedgerRow } from './data';
 import { moveCustomerInOrder, orderLedgerRows, type LedgerSortMode } from './order';
 
 type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 'manual_amount'; current_price: number | null };
-type D = { vals: Record<string, number>; payment: number; paymentTotal?: number; mark: boolean; opening?: number; baldeAdjustment?: number; baldeOrderInput?: string };
+type D = {
+  vals: Record<string, number>;
+  payment: number;
+  paymentTotal?: number;
+  mark: boolean;
+  opening?: number;
+  baldeAdjustment?: number;
+  baldeOrderInput?: string;
+  charge?: number;
+  chargeBaseRow?: LedgerRow;
+  chargeBaseProducts?: P[];
+};
 type Formula = { multiplier: number; adder: number };
 type LedgerView = 'cards' | 'table';
+type LedgerDensity = 'comfortable' | 'compact';
 type BusyAction = { kind: 'row'; accountId: string } | { kind: 'all' } | null;
 const ledgerPreferencesKey = 'soya-ledger-preferences-v1';
+const emptyBalanceMap: ReadonlyMap<string, number> = new Map();
 const labels: Record<string, string> = {
   cup_3oz: '3oz', cup_5oz: '5oz', cup_6oz: '6oz', cup_7oz: '7oz', cup_8oz: '8oz',
   cup_10oz: '10oz', sago: 'Sago', sugar: 'Sugar', bottle: 'Bottle',
   bottle_soya: 'Bot. w/Soya', tabo: 'Tabo',
 };
 
-export default function LedgerGrid({ products, rows, formula, mode = 'current', periodId, showFormula = true }: {
+function calculateRowCharges(row: LedgerRow, products: P[], draft?: D): number {
+  const total = products.reduce((sum, product) => {
+    const value = draft?.vals[product.id] ?? row.items[product.id]?.value ?? 0;
+    const adjustment = product.code === 'balde'
+      ? (row.items[product.id]?.adjustment ?? 0) + (draft?.baldeAdjustment ?? 0)
+      : 0;
+    const unitValue = value + adjustment;
+    const price = row.items[product.id]?.price ?? Number(product.current_price);
+    return sum + (product.pricing_mode === 'manual_amount'
+      ? lineAmount({ mode: 'manual_amount', amount: unitValue })
+      : lineAmount({ mode: 'unit_price', quantity: unitValue, unitPrice: price ?? 0 }));
+  }, 0);
+  return Math.round(total * 100) / 100;
+}
+
+function safeFilePart(value: string): string {
+  return value.normalize('NFKD').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'ledger';
+}
+
+export default function LedgerGrid({ products, rows, formula, mode = 'current', periodId, periodLabel = 'ledger', showFormula = true }: {
   products: P[];
   rows: LedgerRow[];
   formula: Formula;
   mode?: 'current' | 'historical';
   periodId?: string;
+  periodLabel?: string;
   showFormula?: boolean;
 }) {
   const [d, setD] = useState<Record<string, D>>({});
   const [msg, setMsg] = useState('');
   const [query, setQuery] = useState('');
   const [view, setView] = useState<LedgerView>('cards');
+  const [density, setDensity] = useState<LedgerDensity>('comfortable');
   const [sortMode, setSortMode] = useState<LedgerSortMode>('name');
   const [editingOrder, setEditingOrder] = useState(false);
   const [customOrder, setCustomOrder] = useState<string[]>([]);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [draggingCustomer, setDraggingCustomer] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
-  const [savedAll, setSavedAll] = useState(false);
   const [savedAccountId, setSavedAccountId] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false);
+  const [topbarOffset, setTopbarOffset] = useState(68);
   const tableScrollRef = useRef<HTMLDivElement>(null);
+  const stickyHeaderRef = useRef<HTMLDivElement>(null);
+  const syncStickyPositionRef = useRef<(() => void) | null>(null);
   const bottomScrollRef = useRef<HTMLDivElement>(null);
   const bottomScrollContentRef = useRef<HTMLDivElement>(null);
   const isHistorical = mode === 'historical';
   const dirty = Object.keys(d).length > 0;
+
+  useEffect(() => {
+    const topbar = document.querySelector<HTMLElement>('.topbar');
+    const updateOffset = () => setTopbarOffset(topbar?.getBoundingClientRect().bottom ?? 0);
+    updateOffset();
+    window.addEventListener('resize', updateOffset);
+    const observer = topbar && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateOffset) : null;
+    if (topbar) observer?.observe(topbar);
+    return () => {
+      window.removeEventListener('resize', updateOffset);
+      observer?.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -58,11 +108,16 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
         }
         const value = preferences as Record<string, unknown>;
         if (value.view === 'cards' || value.view === 'table') setView(value.view);
-        if (value.sortMode === 'name' || value.sortMode === 'custom') setSortMode(value.sortMode);
+        else setView(window.matchMedia('(max-width: 760px)').matches ? 'cards' : 'table');
+        if (value.density === 'compact' || value.density === 'comfortable') setDensity(value.density);
+        if (value.sortMode === 'name' || value.sortMode === 'custom'
+          || value.sortMode === 'balance_high' || value.sortMode === 'balance_low') {
+          setSortMode(value.sortMode);
+        }
         if (Array.isArray(value.customOrder) && value.customOrder.every((id) => typeof id === 'string')) {
           setCustomOrder(value.customOrder);
         }
-      }
+      } else setView(window.matchMedia('(max-width: 760px)').matches ? 'cards' : 'table');
     } catch (error) {
       setMsg(error instanceof Error ? `Could not load saved ledger preferences: ${error.message}` : 'Could not load saved ledger preferences');
     } finally {
@@ -73,11 +128,11 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   useEffect(() => {
     if (!preferencesLoaded) return;
     try {
-      window.localStorage.setItem(ledgerPreferencesKey, JSON.stringify({ view, sortMode, customOrder }));
+      window.localStorage.setItem(ledgerPreferencesKey, JSON.stringify({ view, density, sortMode, customOrder }));
     } catch (error) {
       setMsg(error instanceof Error ? `Could not save ledger preferences: ${error.message}` : 'Could not save ledger preferences');
     }
-  }, [preferencesLoaded, view, sortMode, customOrder]);
+  }, [preferencesLoaded, view, density, sortMode, customOrder]);
 
   useEffect(() => { // warn before leaving with unsaved edits
     if (!dirty) return;
@@ -88,11 +143,17 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
 
   const edit = (r: LedgerRow, f: (x: D) => D) => {
     setMsg('');
-    setSavedAll(false);
     setSavedAccountId(null);
-    setD((s) => ({ ...s, [r.accountId]: f(s[r.accountId] ?? {
-      vals: {}, payment: 0, mark: isHistorical ? r.markedChange ?? false : false,
-    }) }));
+    setD((s) => {
+      const current = s[r.accountId] ?? { vals: {}, payment: 0, mark: isHistorical ? r.markedChange ?? false : false };
+      const next = f(current);
+      if (next.vals !== current.vals || next.baldeAdjustment !== current.baldeAdjustment) {
+        next.charge = calculateRowCharges(r, products, next);
+        next.chargeBaseRow = r;
+        next.chargeBaseProducts = products;
+      }
+      return { ...s, [r.accountId]: next };
+    });
   };
   const val = (r: LedgerRow, p: P) => d[r.accountId]?.vals[p.id] ?? r.items[p.id]?.value ?? 0;
   const paymentFor = (r: LedgerRow) => isHistorical
@@ -119,41 +180,150 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     return next + savedAdjustment < 0 || next + baldeAdjustmentFor(r) < 0;
   };
   const baldeOrderInputError = 'Balde initial order must use 0.25 increments and cannot make the total negative.';
-  const rowCharges = useMemo(() => new Map(rows.map((r) => [r.accountId, Math.round(products.reduce((sum, p) => {
-    const v = val(r, p) + (p.code === 'balde' ? baldeAdjustmentFor(r) : 0);
-    const price = r.items[p.id]?.price ?? Number(p.current_price);
-    return sum + (p.pricing_mode === 'manual_amount' ? lineAmount({ mode: 'manual_amount', amount: v }) : lineAmount({ mode: 'unit_price', quantity: v, unitPrice: price ?? 0 }));
-  }, 0) * 100) / 100])), [rows, products, d]);
-  const orderedRows = useMemo(() => orderLedgerRows(rows, sortMode, customOrder), [rows, sortMode, customOrder]);
-  const visibleRows = orderedRows.filter((r) => r.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const savedRowCharges = useMemo(
+    () => new Map(rows.map((row) => [row.accountId, calculateRowCharges(row, products)])),
+    [rows, products],
+  );
+  const rowCharges = useMemo(() => new Map(rows.map((row) => {
+    const draft = d[row.accountId];
+    const hasChargeDraft = draft && (Object.keys(draft.vals).length > 0 || draft.baldeAdjustment !== undefined);
+    const charge = draft?.charge !== undefined && draft.chargeBaseRow === row && draft.chargeBaseProducts === products
+      ? draft.charge
+      : hasChargeDraft ? calculateRowCharges(row, products, draft) : savedRowCharges.get(row.accountId) ?? 0;
+    return [row.accountId, charge];
+  })), [rows, products, d, savedRowCharges]);
+  const ledgerTotals = useMemo(() => {
+    const balances = new Map<string, number>();
+    const needsBalanceOrder = sortMode === 'balance_high' || sortMode === 'balance_low';
+    const totals = rows.reduce((summary, row) => {
+      const draft = d[row.accountId];
+      const openingBalance = draft?.opening ?? row.opening;
+      const payment = paymentFor(row);
+      const charges = rowCharges.get(row.accountId) ?? 0;
+      const account = computeAccount({
+        previousBalance: openingBalance,
+        charges,
+        payment,
+        markedAsChange: markedChangeFor(row),
+      });
+      if (needsBalanceOrder) balances.set(row.customerId, account.newBalance);
+      summary.sales += charges;
+      summary.payments += payment;
+      summary.previous += openingBalance;
+      summary.outstanding += account.newBalance;
+      if (baldeProduct) {
+        summary.initialBalde += draft?.vals[baldeProduct.id] ?? row.items[baldeProduct.id]?.value ?? 0;
+        const adjustment = (row.items[baldeProduct.id]?.adjustment ?? 0) + (draft?.baldeAdjustment ?? 0);
+        summary.baldeAdjustment += adjustment;
+        summary.hasBaldeAdjustments ||= adjustment !== 0;
+      }
+      return summary;
+    }, { sales: 0, payments: 0, previous: 0, outstanding: 0, initialBalde: 0, baldeAdjustment: 0, hasBaldeAdjustments: false });
+    const baldeDistribution = {
+      initialTotal: totals.initialBalde,
+      netAdjustment: totals.baldeAdjustment,
+      surplus: Math.max(totals.baldeAdjustment, 0),
+      shortage: Math.max(-totals.baldeAdjustment, 0),
+      hasAdjustments: totals.hasBaldeAdjustments,
+    };
+    return { ...totals, baldeDistribution, balanceByCustomer: needsBalanceOrder ? balances : emptyBalanceMap };
+  }, [rows, rowCharges, d, isHistorical, baldeProduct, sortMode]);
+  const balanceByCustomer = ledgerTotals.balanceByCustomer;
+  const orderedRows = useMemo(
+    () => orderLedgerRows(rows, sortMode, customOrder, balanceByCustomer),
+    [rows, sortMode, customOrder, balanceByCustomer],
+  );
+  const visibleRows = useMemo(() => {
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    return orderedRows.filter((row) => row.name.toLocaleLowerCase().includes(normalizedQuery));
+  }, [orderedRows, query]);
   useEffect(() => {
     if (view !== 'table') return;
     const tableScroll = tableScrollRef.current;
+    const stickyHeader = stickyHeaderRef.current;
     const bottomScroll = bottomScrollRef.current;
     const bottomContent = bottomScrollContentRef.current;
     if (!tableScroll) return;
 
+    const positionStickyHeader = () => {
+      if (!stickyHeader) return;
+      const sourceTable = tableScroll.querySelector('table');
+      const sourceHead = sourceTable?.tHead;
+      const stickyInner = stickyHeader.firstElementChild as HTMLDivElement | null;
+      if (!sourceTable || !sourceHead || !stickyInner) return;
+      const sourceRect = sourceHead.getBoundingClientRect();
+      const tableRect = sourceTable.getBoundingClientRect();
+      const scrollRect = tableScroll.getBoundingClientRect();
+      const topbarBottom = document.querySelector<HTMLElement>('.topbar')?.getBoundingClientRect().bottom ?? 0;
+      const saveBarBottom = document.querySelector<HTMLElement>('.ledger-unsaved-bar')?.getBoundingClientRect().bottom ?? 0;
+      const stickyTop = Math.max(topbarBottom, saveBarBottom);
+      const headerHeight = sourceRect.height;
+      const isPastHeader = sourceRect.bottom <= stickyTop;
+      const isTableStillVisible = tableRect.bottom > stickyTop + headerHeight;
+      const stickyTable = stickyInner.querySelector('table');
+      if (stickyTable) stickyTable.style.transform = `translateX(${-tableScroll.scrollLeft}px)`;
+      stickyHeader.style.left = `${scrollRect.left + tableScroll.clientLeft}px`;
+      stickyHeader.style.top = `${stickyTop}px`;
+      stickyHeader.style.width = `${tableScroll.clientWidth}px`;
+      stickyHeader.style.height = `${headerHeight}px`;
+      stickyHeader.classList.toggle('is-visible', isPastHeader && isTableStillVisible);
+    };
+    const syncStickyHeader = () => {
+      if (!stickyHeader) return;
+      const sourceTable = tableScroll.querySelector('table');
+      const sourceHead = sourceTable?.tHead;
+      const stickyInner = stickyHeader.firstElementChild as HTMLDivElement | null;
+      if (!sourceTable || !sourceHead || !stickyInner) return;
+
+      const clonedHead = sourceHead.cloneNode(true) as HTMLTableSectionElement;
+      clonedHead.setAttribute('aria-hidden', 'true');
+      clonedHead.querySelectorAll<HTMLButtonElement>('button').forEach((button) => { button.tabIndex = -1; });
+      const stickyTable = document.createElement('table');
+      stickyTable.className = 'ledger-grid-table';
+      stickyTable.setAttribute('aria-hidden', 'true');
+      stickyTable.style.width = `${sourceTable.getBoundingClientRect().width}px`;
+      stickyTable.append(clonedHead);
+      Array.from(clonedHead.rows[0]?.cells ?? []).forEach((cell, index) => {
+        const sourceCell = sourceHead.rows[0]?.cells[index];
+        if (sourceCell) (cell as HTMLElement).style.width = `${sourceCell.getBoundingClientRect().width}px`;
+      });
+      stickyInner.replaceChildren(stickyTable);
+      positionStickyHeader();
+    };
+    const onStickyHeaderClick = (event: MouseEvent) => {
+      if ((event.target as HTMLElement).closest('[data-sort-balance]')) {
+        setSortMode((current) => current === 'balance_high' ? 'balance_low' : 'balance_high');
+        setEditingOrder(false);
+      }
+    };
     const updateScrollWidth = () => {
       const overflowing = tableScroll.scrollWidth > tableScroll.clientWidth;
       setHasHorizontalOverflow(overflowing);
       if (bottomContent) {
         bottomContent.style.width = `${Math.max(tableScroll.scrollWidth, tableScroll.clientWidth)}px`;
       }
+      syncStickyHeader();
     };
     const syncBottomFromTable = () => {
       if (bottomScroll && bottomScroll.scrollLeft !== tableScroll.scrollLeft) {
         bottomScroll.scrollLeft = tableScroll.scrollLeft;
       }
+      positionStickyHeader();
     };
     const syncTableFromBottom = () => {
       if (bottomScroll && tableScroll.scrollLeft !== bottomScroll.scrollLeft) {
         tableScroll.scrollLeft = bottomScroll.scrollLeft;
       }
+      positionStickyHeader();
     };
+    const updateStickyPosition = () => positionStickyHeader();
+    syncStickyPositionRef.current = positionStickyHeader;
     updateScrollWidth();
     tableScroll.addEventListener('scroll', syncBottomFromTable, { passive: true });
     bottomScroll?.addEventListener('scroll', syncTableFromBottom, { passive: true });
+    stickyHeader?.addEventListener('click', onStickyHeaderClick);
     window.addEventListener('resize', updateScrollWidth);
+    window.addEventListener('scroll', updateStickyPosition, { passive: true });
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateScrollWidth);
     resizeObserver?.observe(tableScroll);
     const table = tableScroll.querySelector('table');
@@ -162,12 +332,16 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     return () => {
       tableScroll.removeEventListener('scroll', syncBottomFromTable);
       bottomScroll?.removeEventListener('scroll', syncTableFromBottom);
+      stickyHeader?.removeEventListener('click', onStickyHeaderClick);
       window.removeEventListener('resize', updateScrollWidth);
+      window.removeEventListener('scroll', updateStickyPosition);
       resizeObserver?.disconnect();
+      syncStickyPositionRef.current = null;
     };
-  }, [view, products.length, visibleRows.length, hasHorizontalOverflow]);
-  const totalSales = rows.reduce((sum, r) => sum + (rowCharges.get(r.accountId) ?? 0), 0);
-  const totalPayments = rows.reduce((sum, r) => sum + paymentFor(r), 0);
+  }, [view, products, visibleRows.length, hasHorizontalOverflow, sortMode, isHistorical]);
+  useEffect(() => {
+    syncStickyPositionRef.current?.();
+  }, [dirty, topbarOffset, view]);
   const opening = (r: LedgerRow) => d[r.accountId]?.opening ?? r.opening;
   const paymentTotalDraft = (r: LedgerRow, draft: D) => {
     if (draft.paymentTotal !== undefined) return draft.paymentTotal;
@@ -212,20 +386,12 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
         onClick={() => moveCustomer(row.customerId, visibleRows[index + 1]?.customerId, true)}>↓</button>
     </span>
   ) : null;
-  const totalPrevious = rows.reduce((sum, r) => sum + opening(r), 0);
-  const baldeDistribution = summarizeBaldeDistribution(rows.map((r) => ({
-    initialOrder: baldeProduct ? val(r, baldeProduct) : 0,
-    adjustment: baldeProduct ? baldeAdjustmentFor(r) : 0,
-  })));
+  const totalSales = ledgerTotals.sales;
+  const totalPayments = ledgerTotals.payments;
+  const totalPrevious = ledgerTotals.previous;
+  const baldeDistribution = ledgerTotals.baldeDistribution;
   const totalBalde = baldeDistribution.initialTotal;
-  const totalOutstanding = rows.reduce((sum, r) => {
-    return sum + computeAccount({
-      previousBalance: opening(r),
-      charges: rowCharges.get(r.accountId) ?? 0,
-      payment: paymentFor(r),
-      markedAsChange: markedChangeFor(r),
-    }).newBalance;
-  }, 0);
+  const totalOutstanding = ledgerTotals.outstanding;
   const money = (amount: number) => peso(Math.round(amount * 100) / 100);
   const quantity = (amount: number) => amount.toLocaleString('en-PH', { maximumFractionDigits: 2 });
   const baldeVarianceNote = baldeDistribution.netAdjustment > 0
@@ -303,7 +469,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       return;
     }
     setMsg(`Saving ${r.name}…`);
-    setSavedAll(false);
     setSavedAccountId(null);
     setBusyAction({ kind: 'row', accountId: r.accountId });
     start(async () => {
@@ -352,7 +517,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       setMsg(`${invalidBaldeRow.name}: ${baldeOrderInputError}`);
       return;
     }
-    const accountIds = new Set(rows.map((row) => row.accountId));
+    const rowByAccount = new Map(rows.map((row) => [row.accountId, row]));
+    const accountIds = new Set(rowByAccount.keys());
     if (entries.some(([accountId]) => !accountIds.has(accountId))) {
       setMsg('A customer entry is no longer in this period. Reload the ledger before saving.');
       return;
@@ -363,36 +529,35 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     }
     const historicalPeriodId = periodId;
     setMsg(`Saving ${entries.length} entries…`);
-    setSavedAll(false);
     setSavedAccountId(null);
     setBusyAction({ kind: 'all' });
     start(async () => {
       try {
         const historicalEntries = entries.map(([accountId, draft]) => {
-          const row = rows.find((item) => item.accountId === accountId);
+          const row = rowByAccount.get(accountId)!;
           return {
             accountId,
             values: {
               ...draft.vals,
-              ...(draft.baldeAdjustment && baldeProduct && row
+              ...(draft.baldeAdjustment && baldeProduct
                 ? { [baldeProduct.id]: val(row, baldeProduct) }
                 : {}),
             },
             ...(draft.baldeAdjustment ? { baldeAdjustment: draft.baldeAdjustment } : {}),
             markChange: draft.mark,
             ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
-            ...(row && paymentTotalDraft(row, draft) !== undefined
+            ...(paymentTotalDraft(row, draft) !== undefined
               ? { paymentTotal: paymentTotalDraft(row, draft) }
               : {}),
           };
         });
         const currentEntries = entries.map(([accountId, draft]) => {
-          const row = rows.find((item) => item.accountId === accountId);
+          const row = rowByAccount.get(accountId)!;
           return {
             accountId,
             values: {
               ...draft.vals,
-              ...(draft.baldeAdjustment && baldeProduct && row
+              ...(draft.baldeAdjustment && baldeProduct
                 ? { [baldeProduct.id]: val(row, baldeProduct) }
                 : {}),
             },
@@ -412,7 +577,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           return next;
         });
         setMsg(`Saved ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`);
-        setSavedAll(true);
       } catch (error) {
         setMsg(error instanceof Error ? error.message : 'Could not save ledger entries');
       } finally {
@@ -421,8 +585,62 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     });
   };
 
+  const exportCsv = () => {
+    const baldeId = baldeProduct?.id;
+    const headers = [
+      'Customer',
+      ...products.map((product) => `${labels[product.code] ?? product.name}${product.code === 'balde' ? ' initial order (N)' : product.pricing_mode === 'manual_amount' ? ' amount (PHP)' : ' quantity'}`),
+      ...(baldeProduct ? ['Balde adjustment (n)'] : []),
+      'Previous balance (PHP)',
+      'Current sales (PHP)',
+      'Overall balance (PHP)',
+      'Payment entry (PHP)',
+      'Saved payments (PHP)',
+      'Total paid applied (PHP)',
+      'Change marked',
+      'New balance (PHP)',
+    ];
+    const exportRows = rows.map((row) => {
+      const charges = rowCharges.get(row.accountId) ?? 0;
+      const previousBalance = opening(row);
+      const paid = paymentFor(row);
+      const markedChange = markedChangeFor(row);
+      const account = computeAccount({ previousBalance, charges, payment: paid, markedAsChange: markedChange });
+      const paymentEntry = isHistorical ? paid : d[row.accountId]?.payment ?? 0;
+      return [
+        row.name,
+        ...products.map((product) => val(row, product)),
+        ...(baldeId ? [baldeAdjustmentFor(row)] : []),
+        previousBalance,
+        charges,
+        account.overallBalance,
+        paymentEntry,
+        row.paid,
+        paid,
+        markedChange ? 'Yes' : 'No',
+        account.newBalance,
+      ];
+    });
+    const csv = toCsv([headers, ...exportRows]);
+    const blobUrl = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    const filenameDate = new Date().toISOString().slice(0, 10);
+    anchor.href = blobUrl;
+    anchor.download = `soya-${isHistorical ? 'historical-' : ''}${safeFilePart(periodLabel)}-${filenameDate}.csv`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  };
+
   return (
-    <div className="ledger-page ledger-reference">
+    <div className={`ledger-page ledger-reference${density === 'compact' ? ' is-compact' : ''}`}>
+      {dirty && <div className="ledger-unsaved-bar" style={{ top: `${topbarOffset}px` }} role="region" aria-label="Unsaved ledger changes">
+        <span aria-live="polite">Unsaved changes · {Object.keys(d).length} {Object.keys(d).length === 1 ? 'customer' : 'customers'}</span>
+        <button type="button" className="btn" disabled={pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={saveAll}>
+          {busyAction?.kind === 'all' ? 'Saving…' : 'Save changes'}
+        </button>
+      </div>}
       <section className="ledger-stats" aria-label="Period summary">
         <div><span>Entries</span><strong>{rows.length}</strong></div>
         <div><span>Current sales</span><strong>{money(totalSales)}</strong></div>
@@ -440,14 +658,25 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           <label className="ledger-sort-control">
             <span>Order</span>
             <select className="inp" value={sortMode} onChange={(event) => {
-              setSortMode(event.target.value === 'custom' ? 'custom' : 'name');
+              const next = event.target.value;
+              setSortMode(next === 'custom' || next === 'balance_high' || next === 'balance_low' ? next : 'name');
               setEditingOrder(false);
               setDraggingCustomer(null);
             }}>
               <option value="name">Name A–Z</option>
+              <option value="balance_high">New balance: highest first</option>
+              <option value="balance_low">New balance: lowest first</option>
               <option value="custom">Custom (drag to arrange)</option>
             </select>
           </label>
+          {view === 'table' && <label className="ledger-density-control">
+            <span>Density</span>
+            <select className="inp" aria-label="Table row density" value={density}
+              onChange={(event) => setDensity(event.target.value === 'compact' ? 'compact' : 'comfortable')}>
+              <option value="comfortable">Comfortable</option>
+              <option value="compact">Compact</option>
+            </select>
+          </label>}
           {sortMode === 'custom' && <button
             type="button"
             className={`btn sec ledger-order-edit-toggle${editingOrder ? ' is-selected' : ''}`}
@@ -473,8 +702,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           <p className={`save-status${dirty ? ' is-dirty' : ''}`} role="status">
             {dirty ? '● Unsaved changes' : '✓ All changes saved'} {msg && <span>{msg}</span>}
           </p>
-          <button type="button" className="btn" disabled={!dirty || pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={saveAll}>
-            {busyAction?.kind === 'all' ? 'Saving…' : savedAll && !dirty ? 'Saved' : 'Save changes'}
+          <button type="button" className="btn sec ledger-export-button" onClick={exportCsv} title="Export all customers, including unsaved entries">
+            Export CSV
           </button>
         </div>
       </div>
@@ -573,17 +802,33 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
         </div>
       ) : (
         <>
+        <div ref={stickyHeaderRef} className="ledger-sticky-header" aria-hidden="true">
+          <div className="ledger-sticky-header-inner" />
+        </div>
         <div ref={tableScrollRef} className="ledger-table-scroll">
           <table className="ledger-grid-table">
             <thead><tr>
               <th><span className="ledger-column-label customer-column-label">Customer</span></th>
               {products.map((product) => <th key={product.id}><span className="ledger-column-label">{labels[product.code] ?? product.name}</span></th>)}
-              <th><span className="ledger-column-label">Current sales</span></th>
-              <th><span className="ledger-column-label">Previous balance</span></th>
-              <th><span className="ledger-column-label">Overall balance</span></th>
-              <th><span className="ledger-column-label">{isHistorical ? 'Day payment total' : 'Payment'}</span></th>
-              <th><span className="ledger-column-label">Change</span></th>
-              <th><span className="ledger-column-label">New balance</span></th>
+              <th className="ledger-table-number-heading"><span className="ledger-column-label">Current sales</span></th>
+              <th className="ledger-table-number-heading"><span className="ledger-column-label">Previous balance</span></th>
+              <th className="ledger-table-number-heading"><span className="ledger-column-label">Overall balance</span></th>
+              <th className="ledger-table-number-heading"><span className="ledger-column-label">{isHistorical ? 'Day payment total' : 'Payment'}</span></th>
+              <th className="ledger-table-number-heading"><span className="ledger-column-label">Change</span></th>
+              <th className="ledger-table-number-heading" aria-sort={sortMode === 'balance_high' ? 'descending' : sortMode === 'balance_low' ? 'ascending' : 'none'}>
+                <button type="button" className="ledger-sort-heading" data-sort-balance
+                  aria-label={sortMode === 'balance_high' ? 'Sort new balance lowest first' : 'Sort new balance highest first'}
+                  title={sortMode === 'balance_low' ? 'New balance, lowest first' : 'New balance, highest first'}
+                  onClick={() => {
+                    setSortMode((current) => current === 'balance_high' ? 'balance_low' : 'balance_high');
+                    setEditingOrder(false);
+                  }}>
+                  <span className="ledger-column-label">New balance</span>
+                  <span className="ledger-sort-indicator" aria-hidden="true">
+                    {sortMode === 'balance_high' ? '↓' : sortMode === 'balance_low' ? '↑' : '↕'}
+                  </span>
+                </button>
+              </th>
               <th><span className="sr-only">Actions</span></th>
             </tr></thead>
             <tbody>{visibleRows.map((r, index) => {
@@ -664,7 +909,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                         edit(r, (state) => isHistorical ? ({ ...state, paymentTotal: next }) : ({ ...state, payment: next }));
                       }} />
                   </td>
-                  <td>
+                  <td className="ledger-table-money">
                     {paymentOverage > 0 && (isHistorical ? paymentFor(r) > 0 : (x?.payment ?? 0) > 0)
                       ? <button type="button" className={`btn${markedChangeFor(r) ? ' marked-change' : ' sec'}`} disabled={pending}
                           onClick={() => edit(r, (state) => ({ ...state, mark: !state.mark }))}>

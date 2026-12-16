@@ -25,6 +25,7 @@ export default async function Ledger() {
       <LedgerGrid
         products={products}
         rows={rows}
+        periodLabel={period.label}
         formula={{ multiplier: Number(formula.multiplier), adder: Number(formula.adder) }}
       />
     </div>

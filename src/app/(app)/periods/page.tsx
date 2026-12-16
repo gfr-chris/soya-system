@@ -103,6 +103,7 @@ export default async function Periods({ searchParams }: { searchParams: Promise<
               key={selected.period_id}
               mode="historical"
               periodId={selected.period_id}
+              periodLabel={sourceLabel}
               products={historicalLedger.products}
               rows={historicalLedger.rows}
               formula={{ multiplier: 1, adder: 0 }}
