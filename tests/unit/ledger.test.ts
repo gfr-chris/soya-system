@@ -70,12 +70,23 @@ describe('Balde adjustment', () => {
     expect(parseBaldeOrderInput('')).toBe(0);
     expect(parseBaldeOrderInput('1.3')).toBeNull();
   });
-  it('keeps the order total separate from aggregate surplus and shortage', () => {
+  it('nets transfers before identifying aggregate surplus or shortage', () => {
+    expect(summarizeBaldeDistribution([
+      { initialOrder: 1.5, adjustment: -0.25 },
+      { initialOrder: 1.25, adjustment: 0.25 },
+    ])).toEqual({
+      initialTotal: 2.75,
+      netAdjustment: 0,
+      surplus: 0,
+      shortage: 0,
+      hasAdjustments: true,
+    });
+    expect(summarizeBaldeDistribution([
+      { initialOrder: 1.5, adjustment: -0.25 },
+    ])).toMatchObject({ initialTotal: 1.5, netAdjustment: -0.25, shortage: 0.25 });
     expect(summarizeBaldeDistribution([
       { initialOrder: 1.5, adjustment: 0.25 },
-      { initialOrder: 2, adjustment: -0.5 },
-      { initialOrder: 0.75, adjustment: 0 },
-    ])).toEqual({ initialTotal: 4.25, surplus: 0.25, shortage: 0.5 });
+    ])).toMatchObject({ initialTotal: 1.5, netAdjustment: 0.25, surplus: 0.25 });
   });
 });
 

@@ -77,11 +77,15 @@ export function parseBaldeOrderInput(raw: string): number | null {
 }
 
 export function summarizeBaldeDistribution(items: Array<{ initialOrder: number; adjustment: number }>) {
-  return items.reduce((totals, item) => ({
-    initialTotal: totals.initialTotal + item.initialOrder,
-    surplus: totals.surplus + Math.max(item.adjustment, 0),
-    shortage: totals.shortage + Math.max(-item.adjustment, 0),
-  }), { initialTotal: 0, surplus: 0, shortage: 0 });
+  const initialTotal = items.reduce((total, item) => total + item.initialOrder, 0);
+  const netAdjustment = items.reduce((total, item) => total + item.adjustment, 0);
+  return {
+    initialTotal,
+    netAdjustment,
+    surplus: Math.max(netAdjustment, 0),
+    shortage: Math.max(-netAdjustment, 0),
+    hasAdjustments: items.some((item) => item.adjustment !== 0),
+  };
 }
 
 export type StockStatus = 'ok' | 'low' | 'out' | 'not_tracked';
