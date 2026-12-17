@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useMemo, useRef, useState, useTransition, type DragEvent } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   adjustBalde, computeAccount, lineAmount, parseBaldeOrderInput,
 } from '@/lib/domain/ledger';
@@ -65,6 +66,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   periodLabel?: string;
   showFormula?: boolean;
 }) {
+  const router = useRouter();
   const [d, setD] = useState<Record<string, D>>({});
   const [msg, setMsg] = useState('');
   const [query, setQuery] = useState('');
@@ -84,6 +86,9 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const [clearCustomerSelection, setClearCustomerSelection] = useState<Set<string>>(() => new Set());
   const [clearCustomerSearch, setClearCustomerSearch] = useState('');
   const [clearError, setClearError] = useState('');
+  const [navigationGuardOpen, setNavigationGuardOpen] = useState(false);
+  const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
+  const [navigationError, setNavigationError] = useState('');
   const [pending, start] = useTransition();
   const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false);
   const [topbarOffset, setTopbarOffset] = useState(68);
@@ -93,6 +98,10 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const bottomScrollRef = useRef<HTMLDivElement>(null);
   const bottomScrollContentRef = useRef<HTMLDivElement>(null);
   const clearFieldsButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingFormRef = useRef<HTMLFormElement | null>(null);
+  const pendingSubmitterRef = useRef<HTMLElement | null>(null);
+  const allowFormSubmitRef = useRef(false);
+  const allowLeaveRef = useRef(false);
   const isHistorical = mode === 'historical';
   const dirty = Object.keys(d).length > 0;
 
@@ -147,9 +156,52 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
 
   useEffect(() => { // warn before leaving with unsaved edits
     if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => e.preventDefault();
+    const h = (e: BeforeUnloadEvent) => {
+      if (allowLeaveRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
+  }, [dirty]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!(event.target instanceof Element)) return;
+      const anchor = event.target.closest<HTMLAnchorElement>('a[href]');
+      if (!anchor || anchor.hasAttribute('download') || (anchor.target && anchor.target.toLowerCase() !== '_self')) return;
+      let target: URL;
+      try { target = new URL(anchor.href, window.location.href); } catch { return; }
+      if (target.origin !== window.location.origin
+        || (target.pathname === window.location.pathname && target.search === window.location.search)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pendingFormRef.current = null;
+      pendingSubmitterRef.current = null;
+      setPendingNavigation(`${target.pathname}${target.search}${target.hash}`);
+      setNavigationError('');
+      setNavigationGuardOpen(true);
+    };
+    const onSubmit = (event: SubmitEvent) => {
+      if (allowFormSubmitRef.current) { allowFormSubmitRef.current = false; return; }
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pendingFormRef.current = form;
+      pendingSubmitterRef.current = event.submitter instanceof HTMLElement ? event.submitter : null;
+      setPendingNavigation(null);
+      setNavigationError('');
+      setNavigationGuardOpen(true);
+    };
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('submit', onSubmit, true);
+    return () => {
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('submit', onSubmit, true);
+    };
   }, [dirty]);
 
   const edit = (r: LedgerRow, f: (x: D) => D) => {
@@ -609,21 +661,25 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     });
   };
 
-  const saveAll = () => {
+  const saveAll = (onSaved?: () => void) => {
+    const failSave = (message: string) => {
+      setMsg(message);
+      if (onSaved) setNavigationError(message);
+    };
     const entries = Object.entries(d);
     const invalidBaldeRow = rows.find(baldeOrderInputIsInvalid);
     if (invalidBaldeRow) {
-      setMsg(`${invalidBaldeRow.name}: ${baldeOrderInputError}`);
+      failSave(`${invalidBaldeRow.name}: ${baldeOrderInputError}`);
       return;
     }
     const rowByAccount = new Map(rows.map((row) => [row.accountId, row]));
     const accountIds = new Set(rowByAccount.keys());
     if (entries.some(([accountId]) => !accountIds.has(accountId))) {
-      setMsg('A customer entry is no longer in this period. Reload the ledger before saving.');
+      failSave('A customer entry is no longer in this period. Reload the ledger before saving.');
       return;
     }
     if (isHistorical && !periodId) {
-      setMsg('The historical period is missing. Reload the page before saving.');
+      failSave('The historical period is missing. Reload the page before saving.');
       return;
     }
     const historicalPeriodId = periodId;
@@ -669,19 +725,52 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
         const result = isHistorical && historicalPeriodId
           ? await saveHistoricalEntries(historicalPeriodId, historicalEntries)
           : await saveEntries(currentEntries);
-        if (result.error) return setMsg(result.error);
+        if (result.error) return failSave(result.error);
         setD((current) => {
           const next = { ...current };
           entries.forEach(([accountId]) => delete next[accountId]);
           return next;
         });
         setMsg(`Saved ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`);
+        onSaved?.();
       } catch (error) {
-        setMsg(error instanceof Error ? error.message : 'Could not save ledger entries');
+        failSave(error instanceof Error ? error.message : 'Could not save ledger entries');
       } finally {
         setBusyAction(null);
       }
     });
+  };
+
+  const resumePendingNavigation = () => {
+    const form = pendingFormRef.current;
+    const submitter = pendingSubmitterRef.current;
+    pendingFormRef.current = null;
+    pendingSubmitterRef.current = null;
+    setNavigationGuardOpen(false);
+    setNavigationError('');
+    allowLeaveRef.current = true;
+    window.setTimeout(() => { allowLeaveRef.current = false; }, 3000);
+    if (form) {
+      allowFormSubmitRef.current = true;
+      if (submitter instanceof HTMLButtonElement || submitter instanceof HTMLInputElement) form.requestSubmit(submitter);
+      else form.requestSubmit();
+      return;
+    }
+    const destination = pendingNavigation;
+    setPendingNavigation(null);
+    if (destination) router.push(destination);
+  };
+  const stayOnLedger = () => {
+    pendingFormRef.current = null;
+    pendingSubmitterRef.current = null;
+    setPendingNavigation(null);
+    setNavigationError('');
+    setNavigationGuardOpen(false);
+  };
+  const saveAndContinue = () => {
+    if (pending) return;
+    setNavigationError('');
+    saveAll(resumePendingNavigation);
   };
 
   const exportCsv = () => {
@@ -1144,6 +1233,36 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                 disabled={pending || (clearAudience === 'selected' && clearCustomerSelection.size === 0)} onClick={applyFieldClear}>Clear Fields</button>
             </footer>
           </>}
+        </section>
+      </div>}
+      {navigationGuardOpen && <div className="ledger-clear-overlay">
+        <section className="ledger-clear-dialog ledger-navigation-dialog" role="alertdialog" aria-modal="true"
+          aria-labelledby="ledger-navigation-title" aria-describedby="ledger-navigation-copy"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') { stayOnLedger(); return; }
+            if (event.key === 'Tab') {
+              const focusable = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+              if (focusable.length === 0) return;
+              const first = focusable[0];
+              const last = focusable[focusable.length - 1];
+              if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+              else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+            }
+          }}>
+          <header className="ledger-clear-dialog-heading">
+            <div><p className="eyebrow">UNSAVED LEDGER</p><h2 id="ledger-navigation-title">Save before leaving?</h2></div>
+          </header>
+          <p id="ledger-navigation-copy" className="ledger-navigation-copy">
+            {pendingFormRef.current
+              ? `You have unsaved changes for ${Object.keys(d).length} ${Object.keys(d).length === 1 ? 'customer' : 'customers'}. Choose whether to save them before signing out.`
+              : `You have unsaved changes for ${Object.keys(d).length} ${Object.keys(d).length === 1 ? 'customer' : 'customers'}. Save them before continuing to another page, or continue without saving.`}
+          </p>
+          {navigationError && <p className="form-message" role="alert">Could not save changes: {navigationError}</p>}
+          <footer className="ledger-clear-dialog-actions ledger-navigation-dialog-actions">
+            <button type="button" className="btn sec" autoFocus onClick={stayOnLedger}>Stay here</button>
+            <button type="button" className="btn sec ledger-navigation-discard" disabled={pending} onClick={resumePendingNavigation}>Continue without saving</button>
+            <button type="button" className="btn" disabled={pending} onClick={saveAndContinue}>Save and continue</button>
+          </footer>
         </section>
       </div>}
     </div>

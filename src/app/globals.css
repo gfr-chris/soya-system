@@ -333,6 +333,8 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-clear-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; padding-top: 4px; }
 .ledger-clear-dialog-actions .btn { min-height: 34px; padding: 6px 12px; font-size: .68rem; }
 .ledger-clear-confirm { border-color: var(--critical); color: var(--critical); }
+.ledger-navigation-copy { margin: 0; color: var(--mid); font-size: .78rem; line-height: 1.55; }
+.ledger-navigation-discard { border-color: var(--critical); color: var(--critical); }
 .ledger-order-edit-toggle { display: inline-flex; align-items: center; gap: 6px; }
 .ledger-order-edit-toggle svg { width: 14px; height: 14px; flex: 0 0 auto; }
 .ledger-order-edit-toggle.is-selected { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-wash); }
