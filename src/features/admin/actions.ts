@@ -4,7 +4,12 @@ import { redirect } from 'next/navigation';
 import { audit, requireUser } from '@/lib/auth';
 import { MAX_CUSTOMERS_PER_BATCH, parseCustomerNames } from './customer-input';
 
-const num = (v: FormDataEntryValue | null) => { const n = Number(v); if (!Number.isFinite(n) || n < 0) throw new RangeError('Value must be a valid number zero or more'); return n; };
+const num = (v: FormDataEntryValue | null) => {
+  if (typeof v !== 'string' || v.trim() === '') throw new RangeError('Enter a value for every price and reorder threshold');
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) throw new RangeError('Values must be valid numbers zero or more');
+  return n;
+};
 const revalidateCustomerData = () => {
   for (const path of ['/customers', '/ledger', '/dashboard', '/periods', '/reports']) revalidatePath(path);
 };
@@ -53,26 +58,36 @@ export async function setCustomerStatus(fd: FormData) {
   revalidateCustomerData();
 }
 
-export async function savePrices(fd: FormData) {
+export type PriceSaveState = { status: 'idle' | 'success' | 'error'; message: string };
+
+export async function savePrices(_previousState: PriceSaveState, fd: FormData): Promise<PriceSaveState> {
   const { sb } = await requireUser('admin');
-  const updates = new Map<string, { id: string; current_price?: number; reorder_threshold?: number }>();
-  const fieldPattern = /^(price|thr)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-  for (const [key, value] of fd.entries()) {
-    const match = fieldPattern.exec(key);
-    if (!match) continue;
-    const [, field, id] = match;
-    const patch = updates.get(id) ?? { id };
-    if (field === 'price') patch.current_price = num(value);
-    else patch.reorder_threshold = num(value);
-    updates.set(id, patch);
+  try {
+    const updates = new Map<string, { id: string; current_price?: number; reorder_threshold?: number }>();
+    const fieldPattern = /^(price|thr)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+    for (const [key, value] of fd.entries()) {
+      const match = fieldPattern.exec(key);
+      if (!match) continue;
+      const [, field, id] = match;
+      const patch = updates.get(id) ?? { id };
+      if (field === 'price') patch.current_price = num(value);
+      else patch.reorder_threshold = num(value);
+      updates.set(id, patch);
+    }
+    if (updates.size === 0) return { status: 'error', message: 'No prices or reorder thresholds were submitted.' };
+    const { data, error } = await sb.rpc('save_product_settings', { p_changes: [...updates.values()] });
+    if (error) throw new Error(error.message);
+    if (data !== updates.size) throw new Error(`Saved ${data ?? 0} of ${updates.size} product settings.`);
+    revalidatePath('/ledger');
+    revalidatePath('/settings');
+    revalidatePath('/inventory');
+    revalidatePath('/dashboard');
+    return { status: 'success', message: `${data} product setting${data === 1 ? '' : 's'} saved.` };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : 'An unexpected error occurred.';
+    console.error('[settings.savePrices]', error);
+    return { status: 'error', message: `Prices could not be saved. ${detail}` };
   }
-  if (updates.size === 0) return;
-  const { error } = await sb.rpc('save_product_settings', { p_changes: [...updates.values()] });
-  if (error) throw new Error(error.message);
-  revalidatePath('/ledger');
-  revalidatePath('/settings');
-  revalidatePath('/inventory');
-  revalidatePath('/dashboard');
 }
 
 export async function saveFormula(fd: FormData) {
