@@ -82,7 +82,12 @@ export async function savePrices(_previousState: PriceSaveState, fd: FormData): 
     revalidatePath('/settings');
     revalidatePath('/inventory');
     revalidatePath('/dashboard');
-    return { status: 'success', message: `${data} product setting${data === 1 ? '' : 's'} saved.` };
+    revalidatePath('/periods');
+    revalidatePath('/reports');
+    return {
+      status: 'success',
+      message: `${data} product setting${data === 1 ? '' : 's'} saved. Price changes recalculate saved lines in the open period.`,
+    };
   } catch (error) {
     const detail = error instanceof Error ? error.message : 'An unexpected error occurred.';
     console.error('[settings.savePrices]', error);

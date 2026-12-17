@@ -21,7 +21,7 @@ export default function PriceSettingsForm({ products }: { products: Product[] })
   return (
     <form action={formAction} className="card grid gap-2">
       <h2>Prices &amp; thresholds</h2>
-      <p className="muted-copy settings-note">Price changes apply to new ledger lines. Saved lines keep their original unit-price snapshot.</p>
+      <p className="muted-copy settings-note">Price changes recalculate saved lines in the open period and apply to new entries. Closed periods keep their saved prices.</p>
       <div className="settings-price-header" aria-hidden="true">
         <span>Product</span><span>Price</span><span>Reorder threshold</span>
       </div>
