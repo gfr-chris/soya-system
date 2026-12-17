@@ -21,6 +21,8 @@ deploying the bulk customer-management UI. `0012_dashboard_inventory_summaries.s
 aggregates used by the dashboard and inventory views; apply it after `0011` before deploying the optimized loaders.
 `0013_balde_adjustment_tracking.sql` stores Balde adjustments separately from the original order and audits each saved
 adjustment; apply it after `0012` before deploying the updated ledger.
+`0014_product_settings_rpc.sql` is a standalone repair for a missing or stale price and threshold save RPC. It recreates the function and refreshes the PostgREST schema cache; it can be run after the base schema migration when Settings reports that `save_product_settings` is missing.
+`0015_reprice_open_period.sql` updates saved line prices in the open period when product prices change, records the recalculation in the audit log, and preserves all closed-period snapshots.
 
 Full backup version 2 includes profile/role metadata but no Auth credentials. Restore is Owner-only and requires the
 backup's profile IDs to exist in the same Supabase Auth project.
