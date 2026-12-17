@@ -26,6 +26,9 @@ type Formula = { multiplier: number; adder: number };
 type LedgerView = 'cards' | 'table';
 type LedgerDensity = 'comfortable' | 'compact';
 type BusyAction = { kind: 'row'; accountId: string } | { kind: 'all' } | null;
+type ClearStep = 'fields' | 'customers' | null;
+type ClearPreset = 'all' | 'leave_balances' | 'custom';
+type ClearFieldChoices = { orders: boolean; balance: boolean; payment: boolean; change: boolean };
 const ledgerPreferencesKey = 'soya-ledger-preferences-v1';
 const emptyBalanceMap: ReadonlyMap<string, number> = new Map();
 const labels: Record<string, string> = {
@@ -74,7 +77,13 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const [draggingCustomer, setDraggingCustomer] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const [savedAccountId, setSavedAccountId] = useState<string | null>(null);
-  const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(() => new Set());
+  const [clearStep, setClearStep] = useState<ClearStep>(null);
+  const [clearPreset, setClearPreset] = useState<ClearPreset>('leave_balances');
+  const [clearFieldChoices, setClearFieldChoices] = useState<ClearFieldChoices>({ orders: false, balance: false, payment: false, change: false });
+  const [clearAudience, setClearAudience] = useState<'all' | 'selected'>('all');
+  const [clearCustomerSelection, setClearCustomerSelection] = useState<Set<string>>(() => new Set());
+  const [clearCustomerSearch, setClearCustomerSearch] = useState('');
+  const [clearError, setClearError] = useState('');
   const [pending, start] = useTransition();
   const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false);
   const [topbarOffset, setTopbarOffset] = useState(68);
@@ -83,6 +92,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const syncStickyPositionRef = useRef<(() => void) | null>(null);
   const bottomScrollRef = useRef<HTMLDivElement>(null);
   const bottomScrollContentRef = useRef<HTMLDivElement>(null);
+  const clearFieldsButtonRef = useRef<HTMLButtonElement>(null);
   const isHistorical = mode === 'historical';
   const dirty = Object.keys(d).length > 0;
 
@@ -238,19 +248,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     const normalizedQuery = query.trim().toLocaleLowerCase();
     return orderedRows.filter((row) => row.name.toLocaleLowerCase().includes(normalizedQuery));
   }, [orderedRows, query]);
-  const allVisibleSelected = visibleRows.length > 0 && visibleRows.every((row) => selectedAccounts.has(row.accountId));
-  const toggleAccountSelection = (accountId: string) => setSelectedAccounts((current) => {
-    const next = new Set(current);
-    if (next.has(accountId)) next.delete(accountId);
-    else next.add(accountId);
-    return next;
-  });
-  const toggleVisibleSelection = () => setSelectedAccounts((current) => {
-    const next = new Set(current);
-    if (allVisibleSelected) visibleRows.forEach((row) => next.delete(row.accountId));
-    else visibleRows.forEach((row) => next.add(row.accountId));
-    return next;
-  });
+  const visibleClearCustomers = rows.filter((row) => row.name.toLocaleLowerCase().includes(clearCustomerSearch.trim().toLocaleLowerCase()));
   useEffect(() => {
     if (view !== 'table') return;
     const tableScroll = tableScrollRef.current;
@@ -421,29 +419,64 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     if (!Number.isFinite(next) || next < 0) return;
     edit(r, (s) => ({ ...s, vals: { ...s.vals, [p.id]: next } }));
   };
-  const clearRow = (r: LedgerRow) => {
-    const paymentNote = isHistorical
-      ? 'This will set the recorded payment total for this historical day to zero.'
-      : 'Previously saved payments remain; this clears the pending payment entry.';
-    if (!window.confirm(`Clear all editable fields for ${r.name}? Product quantities and previous balance will be set to zero. ${paymentNote}`)) return;
-    edit(r, () => ({
-      vals: Object.fromEntries(products.map((product) => [product.id, 0])),
-      payment: 0,
-      ...(isHistorical ? { paymentTotal: 0 } : {}),
-      mark: false,
-      opening: 0,
-      baldeOrderInput: '',
-      ...(baldeProduct && baldeAdjustmentFor(r) !== 0
-        ? { baldeAdjustment: -(r.items[baldeProduct.id]?.adjustment ?? 0) }
-        : {}),
-    }));
-    setMsg(`Cleared fields for ${r.name}. Save the row or all changes to apply.`);
+  const openClearDialog = () => {
+    setClearPreset('leave_balances');
+    setClearFieldChoices({ orders: false, balance: false, payment: false, change: false });
+    setClearAudience('all');
+    setClearCustomerSelection(new Set());
+    setClearCustomerSearch('');
+    setClearError('');
+    setClearStep('fields');
   };
-  const clearOrderFields = (targetRows: LedgerRow[]) => {
-    if (targetRows.length === 0) return;
-    const target = targetRows.length === 1 ? targetRows[0].name : `${targetRows.length} selected customers`;
+  const closeClearDialog = () => {
+    setClearStep(null);
+    setClearError('');
+    window.requestAnimationFrame(() => clearFieldsButtonRef.current?.focus());
+  };
+  const toggleClearCustomer = (accountId: string) => setClearCustomerSelection((current) => {
+    const next = new Set(current);
+    if (next.has(accountId)) next.delete(accountId);
+    else next.add(accountId);
+    return next;
+  });
+  const allVisibleClearCustomersSelected = visibleClearCustomers.length > 0
+    && visibleClearCustomers.every((row) => clearCustomerSelection.has(row.accountId));
+  const toggleVisibleClearCustomers = () => setClearCustomerSelection((current) => {
+    const next = new Set(current);
+    if (allVisibleClearCustomersSelected) visibleClearCustomers.forEach((row) => next.delete(row.accountId));
+    else visibleClearCustomers.forEach((row) => next.add(row.accountId));
+    return next;
+  });
+  const continueClearWorkflow = () => {
+    if (clearPreset === 'custom' && !Object.values(clearFieldChoices).some(Boolean)) {
+      setClearError('Choose at least one field to clear.');
+      return;
+    }
+    setClearError('');
+    setClearStep('customers');
+  };
+  const applyFieldClear = () => {
+    const fields: ClearFieldChoices = clearPreset === 'all'
+      ? { orders: true, balance: true, payment: true, change: true }
+      : clearPreset === 'leave_balances'
+        ? { orders: true, balance: false, payment: false, change: false }
+        : clearFieldChoices;
+    const fieldNames = [
+      fields.orders && 'product orders and Balde adjustments',
+      fields.balance && 'previous balances',
+      fields.payment && 'payment inputs',
+      fields.change && 'change markers',
+    ].filter((value): value is string => Boolean(value));
+    const targetRows = clearAudience === 'all'
+      ? rows
+      : rows.filter((row) => clearCustomerSelection.has(row.accountId));
+    if (targetRows.length === 0) {
+      setClearError('Select at least one customer.');
+      return;
+    }
+    const targetLabel = clearAudience === 'all' ? 'all customers' : `${targetRows.length} selected customer${targetRows.length === 1 ? '' : 's'}`;
     if (!window.confirm(
-      `Clear product orders for ${target}? This sets order quantities to zero and clears Balde adjustments. Previous balances and payment inputs stay as entered. Totals will recalculate from the cleared orders; save to apply.`,
+      `Clear ${fieldNames.join(', ')} for ${targetLabel}? This changes the current inputs only. Save the ledger to apply the changes.`,
     )) return;
 
     setD((current) => {
@@ -452,48 +485,33 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
         const draft = current[row.accountId] ?? {
           vals: {}, payment: 0, mark: isHistorical ? row.markedChange ?? false : false,
         };
-        const cleared: D = {
-          ...draft,
-          vals: Object.fromEntries(products.map((product) => [product.id, 0])),
-          ...(baldeProduct ? {
-            baldeAdjustment: -(row.items[baldeProduct.id]?.adjustment ?? 0),
-            baldeOrderInput: '',
-          } : {}),
-        };
-        cleared.charge = calculateRowCharges(row, products, cleared);
-        cleared.chargeBaseRow = row;
-        cleared.chargeBaseProducts = products;
+        const cleared: D = { ...draft };
+        if (fields.orders) {
+          cleared.vals = Object.fromEntries(products.map((product) => [product.id, 0]));
+          if (baldeProduct) {
+            cleared.baldeAdjustment = -(row.items[baldeProduct.id]?.adjustment ?? 0);
+            cleared.baldeOrderInput = '';
+          }
+          cleared.charge = calculateRowCharges(row, products, cleared);
+          cleared.chargeBaseRow = row;
+          cleared.chargeBaseProducts = products;
+        }
+        if (fields.balance) cleared.opening = 0;
+        if (fields.payment) {
+          if (isHistorical) cleared.paymentTotal = 0;
+          else cleared.payment = 0;
+        }
+        if (fields.change) cleared.mark = false;
         next[row.accountId] = cleared;
       }
       return next;
     });
     setSavedAccountId(null);
-    setSelectedAccounts(new Set());
-    setMsg(`Cleared product orders for ${targetRows.length} customer${targetRows.length === 1 ? '' : 's'}. Save the row or all changes to apply.`);
-  };
-  const clearSelectedOrders = () => {
-    const selectedRows = rows.filter((row) => selectedAccounts.has(row.accountId));
-    clearOrderFields(selectedRows);
-  };
-  const stepBalde = (r: LedgerRow, delta: number) => {
-    if (!baldeProduct) return;
-    if (baldeOrderInputIsInvalid(r)) {
-      setMsg(baldeOrderInputError);
-      return;
-    }
-    try {
-      const currentOrder = val(r, baldeProduct);
-      const minimumOrder = Math.max(0, -baldeAdjustmentFor(r));
-      const nextOrder = adjustBalde(currentOrder, delta);
-      if (delta < 0 && nextOrder < minimumOrder) return;
-      edit(r, (state) => ({
-        ...state,
-        vals: { ...state.vals, [baldeProduct.id]: nextOrder },
-        baldeOrderInput: String(nextOrder),
-      }));
-    } catch (error) {
-      setMsg(error instanceof Error ? error.message : 'Could not update the initial Balde order.');
-    }
+    setClearCustomerSelection(new Set());
+    setClearStep(null);
+    setClearError('');
+    setMsg(`Cleared ${fieldNames.join(', ')} for ${targetLabel}. Save the row or all changes to apply.`);
+    window.requestAnimationFrame(() => clearFieldsButtonRef.current?.focus());
   };
   const stepBaldeAdjustment = (r: LedgerRow, delta: number) => {
     if (!baldeProduct || baldeOrderInputIsInvalid(r)) {
@@ -524,36 +542,23 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     }));
   };
   const baldeStepButtons = (r: LedgerRow) => {
-    const initialOrder = baldeProduct ? val(r, baldeProduct) : 0;
-    const minimumOrder = Math.max(0, -baldeAdjustmentFor(r));
+    const distributed = baldeQuantityFor(r);
     const invalidOrder = baldeOrderInputIsInvalid(r);
     return (
       <span className="balde-step-buttons">
         <button type="button" className="balde-step-decrease"
-          aria-label={`Decrease initial Balde order for ${r.name}`}
-          title={`Decrease initial order by 0.25; minimum ${quantity(minimumOrder)}`}
-          disabled={pending || invalidOrder || initialOrder - 0.25 < minimumOrder}
-          onClick={() => stepBalde(r, -0.25)}>−</button>
+          aria-label={`Decrease distributed Balde order for ${r.name}`}
+          title="Reduce the current order by 0.25; the initial order stays unchanged"
+          disabled={pending || invalidOrder || distributed < 0.25}
+          onClick={() => stepBaldeAdjustment(r, -0.25)}>−</button>
         <button type="button" className="balde-step-increase"
-          aria-label={`Increase initial Balde order for ${r.name}`}
-          title="Increase initial order by 0.25"
+          aria-label={`Increase distributed Balde order for ${r.name}`}
+          title="Increase the current order by 0.25; the initial order stays unchanged"
           disabled={pending || invalidOrder}
-          onClick={() => stepBalde(r, 0.25)}>+</button>
+          onClick={() => stepBaldeAdjustment(r, 0.25)}>+</button>
       </span>
     );
   };
-  const baldeAdjustmentButtons = (r: LedgerRow) => (
-    <span className="balde-adjustment-buttons" aria-label={`Adjust distributed Balde for ${r.name}`}>
-      <button type="button" aria-label={`Decrease distribution adjustment for ${r.name} by 0.25`}
-        title="Reduce distribution adjustment (n) by 0.25"
-        disabled={pending || baldeOrderInputIsInvalid(r) || baldeQuantityFor(r) < 0.25}
-        onClick={() => stepBaldeAdjustment(r, -0.25)}>−n</button>
-      <button type="button" aria-label={`Increase distribution adjustment for ${r.name} by 0.25`}
-        title="Increase distribution adjustment (n) by 0.25"
-        disabled={pending || baldeOrderInputIsInvalid(r)}
-        onClick={() => stepBaldeAdjustment(r, 0.25)}>+n</button>
-    </span>
-  );
 
   const save = (r: LedgerRow) => {
     const x = d[r.accountId];
@@ -771,10 +776,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
               <option value="compact">Compact</option>
             </select>
           </label>}
-          <button type="button" className="btn sec ledger-select-visible" disabled={visibleRows.length === 0}
-            onClick={toggleVisibleSelection}>
-            {allVisibleSelected ? 'Deselect visible' : 'Select visible'}
-          </button>
           {sortMode === 'custom' && <button
             type="button"
             className={`btn sec ledger-order-edit-toggle${editingOrder ? ' is-selected' : ''}`}
@@ -800,18 +801,12 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           <p className={`save-status${dirty ? ' is-dirty' : ''}`} role="status">
             {dirty ? '● Unsaved changes' : '✓ All changes saved'} {msg && <span>{msg}</span>}
           </p>
+          <button ref={clearFieldsButtonRef} type="button" className="btn sec ledger-clear-fields-open" onClick={openClearDialog}>Clear Fields</button>
           <button type="button" className="btn sec ledger-export-button" onClick={exportCsv} title="Export all customers, including unsaved entries">
             Export CSV
           </button>
         </div>
       </div>
-      {selectedAccounts.size > 0 && <div className="ledger-selection-bar" role="region" aria-label="Selected customers">
-        <span>{selectedAccounts.size} selected · order inputs only; balances and payment inputs stay as entered.</span>
-        <div>
-          <button type="button" className="btn ledger-selection-clear" disabled={pending} onClick={clearSelectedOrders}>Clear selected orders</button>
-          <button type="button" className="btn sec ledger-selection-cancel" onClick={() => setSelectedAccounts(new Set())}>Cancel</button>
-        </div>
-      </div>}
       {visibleRows.length === 0 ? <p className="empty-state">No customers match this search.</p> : view === 'cards' ? (
         <div className="ledger-customer-list">
           {visibleRows.map((r, index) => {
@@ -822,7 +817,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
             const paymentOverage = isHistorical
               ? a.potentialOverpayment
               : Math.max(a.potentialOverpayment - Math.max(r.paid - a.overallBalance, 0), 0);
-            const balde = baldeProduct ? val(r, baldeProduct) : 0;
             const baldeTotal = baldeQuantityFor(r);
             const baldeAdjustment = baldeAdjustmentFor(r);
             const baldeUnitPrice = baldeProduct
@@ -837,11 +831,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
               >
                 <header className="ledger-customer-heading">
                   <div className="ledger-customer-title">
-                    <input className="ledger-row-select" type="checkbox" checked={selectedAccounts.has(r.accountId)}
-                      aria-label={`Select ${r.name} for clearing orders`} onChange={() => toggleAccountSelection(r.accountId)} />
                     {rowOrderControls(r, index)}<h2>{r.name}</h2>
-                    <button type="button" className="btn sec ledger-order-clear" aria-label={`Clear orders only for ${r.name}`} title="Clear product orders only" disabled={pending} onClick={() => clearOrderFields([r])}>Orders</button>
-                    <button type="button" className="btn sec ledger-row-clear" aria-label={`Clear all fields for ${r.name}`} title="Clear all fields, including balances and pending payment" disabled={pending} onClick={() => clearRow(r)}>Clear row</button>
                   </div>
                   <label className="ledger-opening-field">
                     <span>Previous balance</span>
@@ -871,8 +861,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                         <span className="balde-adjustment-summary">
                           Adj n: {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)}
                         </span>
-                        {baldeAdjustmentButtons(r)}
-                        <span className="balde-adjustment-summary">N+n: {quantity(baldeTotal)}</span>
+                        <span className="balde-adjustment-summary">New order (N+n): {quantity(baldeTotal)}</span>
                       </div>
                     </span>
                   </div>}
@@ -965,11 +954,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                   onDrop={editingOrder ? (event) => handleDrop(event, r.customerId) : undefined}
                 >
                   <th scope="row"><div className="ledger-table-customer">
-                    <input className="ledger-row-select" type="checkbox" checked={selectedAccounts.has(r.accountId)}
-                      aria-label={`Select ${r.name} for clearing orders`} onChange={() => toggleAccountSelection(r.accountId)} />
                     {rowOrderControls(r, index)}<span className="ledger-customer-name">{r.name}</span>
-                    <button type="button" className="btn sec ledger-table-order-clear" aria-label={`Clear orders only for ${r.name}`} title="Clear product orders only" disabled={pending} onClick={() => clearOrderFields([r])}>Orders</button>
-                    <button type="button" className="btn sec ledger-table-clear" aria-label={`Clear all fields for ${r.name}`} title="Clear all fields, including balances and pending payment" disabled={pending} onClick={() => clearRow(r)}>Clear</button>
                   </div></th>
                   {products.map((product) => (
                     <td key={product.id}>
@@ -991,8 +976,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                               <span className="balde-adjustment-summary">
                                 Adj n: {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)}
                               </span>
-                              {baldeAdjustmentButtons(r)}
-                              <span className="balde-adjustment-summary" title="Distributed total (N+n)">N+n: {quantity(baldeTotal)}</span>
+                              <span className="balde-adjustment-summary" title="New distributed order (N+n)">N+n: {quantity(baldeTotal)}</span>
                             </div>
                           </div>
                         : <input
@@ -1071,6 +1055,97 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           Net distribution variance: {baldeVarianceNote}
         </p>
       </section>}
+      {clearStep && <div className="ledger-clear-overlay">
+        <section className="ledger-clear-dialog" role="dialog" aria-modal="true" aria-labelledby="ledger-clear-title"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') { closeClearDialog(); return; }
+            if (event.key === 'Tab') {
+              const focusable = [...event.currentTarget.querySelectorAll<HTMLElement>(
+                'button:not(:disabled), input[type="checkbox"]:not(:disabled), input[type="radio"]:checked:not(:disabled), input[type="search"]:not(:disabled)',
+              )];
+              if (focusable.length === 0) return;
+              const first = focusable[0];
+              const last = focusable[focusable.length - 1];
+              if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+              else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+            }
+          }}>
+          <header className="ledger-clear-dialog-heading">
+            <div><p className="eyebrow">STEP {clearStep === 'fields' ? '1' : '2'} OF 2</p><h2 id="ledger-clear-title">{clearStep === 'fields' ? 'Choose fields to clear' : 'Choose customers'}</h2></div>
+            <button type="button" className="btn sec" onClick={closeClearDialog}>Cancel</button>
+          </header>
+          {clearStep === 'fields' ? <>
+            <fieldset className="ledger-clear-options">
+              <legend>What should be cleared?</legend>
+              <label><input type="radio" name="clear-preset" value="all" autoFocus={clearPreset === 'all'} checked={clearPreset === 'all'} onChange={() => setClearPreset('all')} />
+                <span><strong>All</strong><small>Orders, previous balances, payment inputs, and change markers.</small></span>
+              </label>
+              <label><input type="radio" name="clear-preset" value="leave_balances" autoFocus={clearPreset === 'leave_balances'} checked={clearPreset === 'leave_balances'} onChange={() => setClearPreset('leave_balances')} />
+                <span><strong>Leave Balances</strong><small>Clear product orders only. Keep previous balances and payment inputs.</small></span>
+              </label>
+              <label><input type="radio" name="clear-preset" value="custom" autoFocus={clearPreset === 'custom'} checked={clearPreset === 'custom'} onChange={() => setClearPreset('custom')} />
+                <span><strong>Select fields to clear</strong><small>Choose only the inputs you want reset.</small></span>
+              </label>
+            </fieldset>
+            {clearPreset === 'custom' && <fieldset className="ledger-clear-custom-fields">
+              <legend>Fields</legend>
+              {([
+                ['orders', 'Product orders', 'All product quantities and Balde adjustments.'],
+                ['balance', 'Previous balance', 'The editable previous balance input.'],
+                ['payment', isHistorical ? 'Day payment total' : 'Payment input', 'The editable payment input only.'],
+                ['change', 'Change marker', 'Clear the pending change marker.'],
+              ] as const).map(([key, label, description]) => (
+                <label key={key}>
+                  <input type="checkbox" checked={clearFieldChoices[key]} onChange={(event) => {
+                    setClearFieldChoices((current) => ({ ...current, [key]: event.target.checked }));
+                    setClearError('');
+                  }} />
+                  <span><strong>{label}</strong><small>{description}</small></span>
+                </label>
+              ))}
+            </fieldset>}
+            {clearError && <p className="form-message" role="alert">{clearError}</p>}
+            <footer className="ledger-clear-dialog-actions">
+              <button type="button" className="btn sec" onClick={closeClearDialog}>Cancel</button>
+              <button type="button" className="btn" onClick={continueClearWorkflow}>Choose customers</button>
+            </footer>
+          </> : <>
+            <fieldset className="ledger-clear-options ledger-clear-audience">
+              <legend>Who should have these fields cleared?</legend>
+              <label><input type="radio" name="clear-audience" value="all" autoFocus={clearAudience === 'all'} checked={clearAudience === 'all'} onChange={() => setClearAudience('all')} />
+                <span><strong>All customers</strong><small>Clear the selected fields for everyone in this period.</small></span>
+              </label>
+              <label><input type="radio" name="clear-audience" value="selected" autoFocus={clearAudience === 'selected'} checked={clearAudience === 'selected'} onChange={() => setClearAudience('selected')} />
+                <span><strong>Selection of Customer</strong><small>Choose specific customers below.</small></span>
+              </label>
+            </fieldset>
+            {clearAudience === 'selected' && <div className="ledger-clear-selection">
+              <div className="ledger-clear-selection-tools">
+                <input className="inp" type="search" aria-label="Search customers to clear" placeholder="Find a customer…"
+                  value={clearCustomerSearch} onChange={(event) => setClearCustomerSearch(event.target.value)} />
+                <button type="button" className="btn sec" disabled={visibleClearCustomers.length === 0} onClick={toggleVisibleClearCustomers}>
+                  {allVisibleClearCustomersSelected ? 'Deselect shown' : 'Select shown'}
+                </button>
+                <span>{clearCustomerSelection.size} selected</span>
+              </div>
+              <div className="ledger-clear-customer-list" role="group" aria-label="Customers to clear">
+                {visibleClearCustomers.map((row) => <label key={row.accountId}>
+                  <input type="checkbox" checked={clearCustomerSelection.has(row.accountId)} onChange={() => toggleClearCustomer(row.accountId)} />
+                  <span>{row.name}</span>
+                </label>)}
+                {visibleClearCustomers.length === 0 && <p className="muted-copy">No customers match that search.</p>}
+              </div>
+            </div>}
+            {clearError && <p className="form-message" role="alert">{clearError}</p>}
+            <footer className="ledger-clear-dialog-actions">
+              <button type="button" className="btn sec" onClick={() => { setClearError(''); setClearStep('fields'); }}>Back</button>
+              <button type="button" className="btn sec" onClick={closeClearDialog}>Cancel</button>
+              <button type="button" className="btn ledger-clear-confirm"
+                disabled={pending || (clearAudience === 'selected' && clearCustomerSelection.size === 0)} onClick={applyFieldClear}>Clear Fields</button>
+            </footer>
+          </>}
+        </section>
+      </div>}
     </div>
   );
 }
