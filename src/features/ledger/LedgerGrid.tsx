@@ -167,6 +167,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
 
   useEffect(() => {
     if (!dirty) return;
+    const currentUrl = window.location.href;
+    const currentHistoryState = window.history.state;
     const onClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       if (!(event.target instanceof Element)) return;
@@ -178,6 +180,20 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
         || (target.pathname === window.location.pathname && target.search === window.location.search)) return;
       event.preventDefault();
       event.stopPropagation();
+      pendingFormRef.current = null;
+      pendingSubmitterRef.current = null;
+      setPendingNavigation(`${target.pathname}${target.search}${target.hash}`);
+      setNavigationError('');
+      setNavigationGuardOpen(true);
+    };
+    const onPopState = (event: PopStateEvent) => {
+      if (allowLeaveRef.current) return;
+      const destination = window.location.href;
+      if (destination === currentUrl) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      window.history.pushState(currentHistoryState, '', currentUrl);
+      const target = new URL(destination);
       pendingFormRef.current = null;
       pendingSubmitterRef.current = null;
       setPendingNavigation(`${target.pathname}${target.search}${target.hash}`);
@@ -198,9 +214,11 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     };
     document.addEventListener('click', onClick, true);
     document.addEventListener('submit', onSubmit, true);
+    window.addEventListener('popstate', onPopState, true);
     return () => {
       document.removeEventListener('click', onClick, true);
       document.removeEventListener('submit', onSubmit, true);
+      window.removeEventListener('popstate', onPopState, true);
     };
   }, [dirty]);
 
