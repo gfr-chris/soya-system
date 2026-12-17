@@ -825,7 +825,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     <div className={`ledger-page ledger-reference${density === 'compact' ? ' is-compact' : ''}`}>
       {dirty && <div className="ledger-unsaved-bar" style={{ top: `${topbarOffset}px` }} role="region" aria-label="Unsaved ledger changes">
         <span aria-live="polite">Unsaved changes · {Object.keys(d).length} {Object.keys(d).length === 1 ? 'customer' : 'customers'}</span>
-        <button type="button" className="btn" disabled={pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={saveAll}>
+        <button type="button" className="btn" disabled={pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={() => saveAll()}>
           {busyAction?.kind === 'all' ? 'Saving…' : 'Save changes'}
         </button>
       </div>}

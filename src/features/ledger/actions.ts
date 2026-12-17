@@ -40,6 +40,7 @@ export async function saveHistoricalEntries(periodId: string, entries: Array<{
     if (savedCount !== entries.length) throw new Error('The saved entry count did not match the request');
     revalidatePath('/periods');
     revalidatePath('/ledger');
+    revalidatePath('/inventory');
     revalidatePath('/dashboard');
     revalidatePath('/reports');
     return {};

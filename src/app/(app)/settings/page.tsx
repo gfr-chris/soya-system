@@ -11,7 +11,7 @@ export default async function Settings() {
   return (
     <div className="page-stack settings-page">
       <div className="page-heading"><div><p className="eyebrow">SYSTEM CONFIGURATION</p><h1>Settings</h1></div></div>
-      <PriceSettingsForm products={prods ?? []} />
+      <PriceSettingsForm products={(prods ?? []).filter((product: any) => product.active || product.code === 'soya_beans_stock')} />
       <form action={saveFormula} className="card settings-formula">
         <h2>Soya bean formula</h2>
         <div className="settings-formula-fields">

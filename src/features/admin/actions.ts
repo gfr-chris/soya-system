@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { audit, requireUser } from '@/lib/auth';
 import { MAX_CUSTOMERS_PER_BATCH, parseCustomerNames } from './customer-input';
+import { getStockUnitOptions } from '@/features/inventory/data';
 
 const num = (v: FormDataEntryValue | null) => {
   if (typeof v !== 'string' || v.trim() === '') throw new RangeError('Enter a value for every price and reorder threshold');
@@ -118,6 +119,7 @@ export async function recordStock(fd: FormData) {
   const productId = fd.get('product');
   const movementType = fd.get('type');
   const rawQuantity = fd.get('qty');
+  const unit = fd.get('unit');
   if (typeof productId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(productId)) {
     throw new RangeError('Choose a valid inventory item');
   }
@@ -127,11 +129,28 @@ export async function recordStock(fd: FormData) {
   if (typeof rawQuantity !== 'string' || rawQuantity.trim() === '' || !Number.isFinite(Number(rawQuantity))) {
     throw new RangeError('Enter a valid stock quantity');
   }
-  const row = { product_id: productId, movement_type: movementType, quantity_delta: Number(rawQuantity), note: String(fd.get('note') ?? '').trim(), recorded_by: user.id };
+  const enteredQuantity = Number(rawQuantity);
+  if (movementType === 'opening' && enteredQuantity < 0) throw new RangeError('An opening count cannot be negative');
+  const { data: product, error: productError } = await sb.from('products')
+    .select('id,code').eq('id', productId).eq('stock_tracked', true).single();
+  if (productError || !product) throw new RangeError('Choose a valid inventory item');
+  if (typeof unit !== 'string') throw new RangeError('Choose a quantity unit');
+  const selectedUnit = getStockUnitOptions(product.code).find((option) => option.value === unit);
+  if (!selectedUnit) throw new RangeError('That quantity unit is not valid for this item');
+  const row = {
+    product_id: productId,
+    movement_type: movementType,
+    quantity_delta: enteredQuantity * selectedUnit.factor,
+    note: String(fd.get('note') ?? '').trim(),
+    recorded_by: user.id,
+  };
   const { error } = await sb.from('inventory_movements').insert(row);
   if (error) throw new Error(error.message);
-  await audit(sb, user.id, 'stock.record', 'inventory_movements', row.product_id, null, row);
+  await audit(sb, user.id, 'stock.record', 'inventory_movements', row.product_id, null, {
+    ...row, entered_quantity: enteredQuantity, entered_unit: unit,
+  });
   revalidatePath('/inventory');
+  revalidatePath('/dashboard');
 }
 
 export async function closePeriod(fd: FormData) {
