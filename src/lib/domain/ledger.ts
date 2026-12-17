@@ -2,11 +2,11 @@
 // Money is computed in integer centavos to avoid binary floating-point drift.
 
 export const TRACKED_CODES = [
-  'cup_3oz', 'cup_5oz', 'cup_6oz', 'cup_7oz', 'cup_8oz', 'cup_10oz', 'sugar', 'bottle',
+  'cup_3oz', 'cup_5oz', 'cup_6oz', 'cup_7oz', 'cup_8oz', 'cup_10oz', 'sugar', 'bottle', 'soya_beans_stock',
 ] as const;
 export type TrackedCode = (typeof TRACKED_CODES)[number];
 
-/** Balde, Sago, Bottle with Soya and Tabo are never inventory-tracked. */
+/** Sale stock products plus the internal soya-bean stock record. */
 export const isStockTracked = (code: string): code is TrackedCode =>
   (TRACKED_CODES as readonly string[]).includes(code);
 
@@ -90,7 +90,7 @@ export function summarizeBaldeDistribution(items: Array<{ initialOrder: number; 
 
 export type StockStatus = 'ok' | 'low' | 'out' | 'not_tracked';
 
-/** Uses only an explicitly saved count; never derived from customer sales. */
+/** Stock is derived from saved counts and sales in closed periods only. */
 export function stockStatus(code: string, savedCount: number | null, threshold: number): StockStatus {
   if (!isStockTracked(code)) return 'not_tracked';
   if (savedCount === null) return 'ok';
