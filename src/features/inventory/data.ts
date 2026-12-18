@@ -3,6 +3,16 @@ import { stockStatus } from '@/lib/domain/ledger';
 type Movement = { product_id: string; quantity_delta: number | string; created_at: string };
 type StockSummary = { count: number; last: string };
 type StockCode = `cup_${string}` | 'sugar' | 'bottle' | 'soya_beans_stock';
+export type StockRow = {
+  id: string;
+  code: string;
+  name: string;
+  reorder_threshold: number | null;
+  count: number | null;
+  usedLastPeriod: number;
+  last: string | null;
+  status: 'ok' | 'low' | 'out';
+};
 
 const stockUnits: Record<string, { primary: string; base: string; factor: number }> = {
   cup_3oz: { primary: 'pack', base: 'cups', factor: 50 },
@@ -77,7 +87,7 @@ export function summarizeStockMovements(movements: Movement[]) {
   return summary;
 }
 
-async function loadStockRows(sb: any) {
+async function loadStockRows(sb: any): Promise<StockRow[]> {
   const { data, error } = await sb.rpc('inventory_stock_summary');
   if (error && error.code !== 'PGRST202') throw new Error(error.message);
   if (error) {
