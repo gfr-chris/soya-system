@@ -1,6 +1,7 @@
 import { loadStock } from '@/features/inventory/data';
 import { loadLedger } from '@/features/ledger/data';
 import { computeAccount, currentCharges, soyaBeanSummary } from '@/lib/domain/ledger';
+import { forecastFinancialOutlook, type FinancialOutlook, type FinancialHistoryPoint } from './forecast';
 
 export type DashboardSummary = {
   period_label: string;
@@ -30,6 +31,14 @@ export type CustomerAnalytics = {
   balance: number;
 };
 
+export type ExpenseAnalytics = {
+  id: string;
+  expense_date: string;
+  category: string;
+  description: string;
+  amount: number;
+};
+
 export type DashboardAnalytics = {
   periods: PeriodAnalytics[];
   products: ProductAnalytics[];
@@ -37,6 +46,14 @@ export type DashboardAnalytics = {
   dueCustomerCount: number;
   collectionRate: number;
   averageBalance: number;
+  forecast: FinancialOutlook | null;
+  expenseHistoryPeriods: number;
+  expenseEntries: ExpenseAnalytics[];
+  currentPeriodExpenseTotal: number;
+  currentPeriodId: string;
+  currentPeriodLabel: string;
+  currentExpensesReviewedAt: string | null;
+  expenseTrackingReady: boolean;
 };
 
 export async function loadDashboardSummary(sb: any): Promise<DashboardSummary> {
@@ -106,7 +123,7 @@ export function dashboardSoyaSummary(summary: DashboardSummary) {
   );
 }
 
-export async function loadDashboardAnalytics(sb: any): Promise<DashboardAnalytics> {
+export async function loadDashboardAnalytics(sb: any, includeCurrentExpenses = false): Promise<DashboardAnalytics> {
   const { period, products, rows } = await loadLedger(sb);
 
   let productTotals = new Map<string, number>();
@@ -157,40 +174,87 @@ export async function loadDashboardAnalytics(sb: any): Promise<DashboardAnalytic
     : 0;
 
   let periods: PeriodAnalytics[] = [];
+  let forecast: FinancialOutlook | null = null;
+  let expenseHistoryPeriods = 0;
+  let expenseEntries: ExpenseAnalytics[] = [];
+  let currentPeriodExpenseTotal = 0;
+  let expenseTrackingReady = true;
   try {
-    const { data: snapshots, error } = await sb
-      .from('period_snapshots')
-      .select('period_id,summary_totals,created_at')
-      .order('created_at', { ascending: false })
-      .limit(8);
-    if (error) throw new Error(error.message);
-
-    const ids = [...new Set((snapshots ?? []).map((snapshot: any) => snapshot.period_id))];
-    let periodLabels = new Map<string, string>();
-    if (ids.length > 0) {
-      const { data: periodRows, error: periodError } = await sb
-        .from('periods')
-        .select('id,label')
-        .in('id', ids);
-      if (periodError) throw new Error(periodError.message);
-      periodLabels = new Map((periodRows ?? []).map((item: any) => [item.id, item.label]));
+    const { data: closedPeriodRows, error: periodError } = await sb.from('periods')
+      .select('id,label,starts_at,ends_at,expenses_reviewed_at')
+      .eq('status', 'closed').order('ends_at', { ascending: false }).limit(52);
+    if (periodError) throw new Error(periodError.message);
+    const closedPeriodIds = (closedPeriodRows ?? []).map((item: any) => item.id);
+    const expensePeriodIds = [...closedPeriodIds, ...(includeCurrentExpenses && period?.id ? [period.id] : [])];
+    let snapshots: any[] = [];
+    let expenseRows: any[] = [];
+    if (closedPeriodIds.length > 0) {
+      const { data, error } = await sb.from('period_snapshots')
+        .select('period_id,summary_totals,created_at')
+        .in('period_id', closedPeriodIds)
+        .order('created_at', { ascending: false })
+        .limit(1000);
+      if (error) throw new Error(error.message);
+      snapshots = data ?? [];
     }
-
+    if (expensePeriodIds.length > 0) {
+      const { data, error } = await sb.from('business_expenses')
+        .select('id,period_id,expense_date,category,description,amount')
+        .in('period_id', expensePeriodIds)
+        .order('expense_date', { ascending: false });
+      if (error) {
+        expenseTrackingReady = false;
+        throw new Error(error.message);
+      }
+      expenseRows = data ?? [];
+    }
     const latestByPeriod = new Map<string, any>();
     for (const snapshot of snapshots ?? []) {
       if (!latestByPeriod.has(snapshot.period_id)) latestByPeriod.set(snapshot.period_id, snapshot);
     }
-    periods = [...latestByPeriod.entries()]
-      .map(([periodId, snapshot]) => ({
-        label: periodLabels.get(periodId) ?? 'Period',
+    const expenseTotals = new Map<string, number>();
+    for (const expense of expenseRows) {
+      expenseTotals.set(expense.period_id, (expenseTotals.get(expense.period_id) ?? 0) + Number(expense.amount));
+    }
+    const history: FinancialHistoryPoint[] = [...(closedPeriodRows ?? [])].reverse().flatMap((closedPeriod: any) => {
+      const snapshot = latestByPeriod.get(closedPeriod.id);
+      if (!snapshot) return [];
+      return [{
+        startsAt: closedPeriod.starts_at,
+        endsAt: closedPeriod.ends_at,
+        sales: Number(snapshot.summary_totals?.sales ?? 0),
+        collections: Number(snapshot.summary_totals?.payments ?? 0),
+        expenses: expenseTotals.get(closedPeriod.id) ?? 0,
+        expensesReviewed: Boolean(closedPeriod.expenses_reviewed_at),
+        outstanding: Number(snapshot.summary_totals?.outstanding ?? 0),
+      }];
+    });
+    forecast = forecastFinancialOutlook(history);
+    expenseHistoryPeriods = history.filter((item) => item.expensesReviewed).length;
+    periods = [...(closedPeriodRows ?? [])].reverse().flatMap((closedPeriod: any) => {
+      const snapshot = latestByPeriod.get(closedPeriod.id);
+      if (!snapshot) return [];
+      return [{
+        label: closedPeriod.label,
         sales: Number(snapshot.summary_totals?.sales ?? 0),
         payments: Number(snapshot.summary_totals?.payments ?? 0),
         outstanding: Number(snapshot.summary_totals?.outstanding ?? 0),
-      }))
-      .reverse();
+      }];
+    }).slice(-8);
+    if (includeCurrentExpenses && period?.id) {
+      expenseEntries = expenseRows.filter((expense) => expense.period_id === period.id).map((expense) => ({
+        id: expense.id,
+        expense_date: expense.expense_date,
+        category: expense.category,
+        description: expense.description,
+        amount: Number(expense.amount),
+      }));
+      currentPeriodExpenseTotal = expenseEntries.reduce((sum, expense) => sum + expense.amount, 0);
+    }
   } catch (error) {
     console.warn('Dashboard period analytics could not be loaded.', error);
     periods = [];
+    forecast = null;
   }
 
   if (periods.length === 0 && period) {
@@ -209,5 +273,13 @@ export async function loadDashboardAnalytics(sb: any): Promise<DashboardAnalytic
     dueCustomerCount: balances.length,
     collectionRate,
     averageBalance,
+    forecast,
+    expenseHistoryPeriods,
+    expenseEntries,
+    currentPeriodExpenseTotal,
+    currentPeriodId: period?.id ?? '',
+    currentPeriodLabel: period?.label ?? 'Open period',
+    currentExpensesReviewedAt: period?.expenses_reviewed_at ?? null,
+    expenseTrackingReady,
   };
 }

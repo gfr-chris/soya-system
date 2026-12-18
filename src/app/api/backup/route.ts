@@ -10,6 +10,7 @@ const BACKUP_ORDER_COLUMNS: Record<(typeof BACKUP_TABLES)[number], string> = {
   customer_period_accounts: 'id',
   ledger_items: 'id',
   payments: 'id',
+  business_expenses: 'id',
   inventory_movements: 'id',
   period_snapshots: 'id',
   app_settings: 'key',
