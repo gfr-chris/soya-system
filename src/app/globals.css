@@ -700,6 +700,52 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
 }
 .stock-alert h2 { margin: 3px 0 0; font-size: 1rem; }
 .stock-alert p { margin: 0; color: var(--attention); text-align: right; }
+.analytics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.analytics-panel { min-height: 280px; }
+.analytics-trend { grid-column: 1 / -1; }
+.analytics-panel .section-heading h2 { margin-top: 3px; }
+.period-bars,.horizontal-bars { display: grid; gap: 16px; margin-top: 22px; }
+.period-bar-row { display: grid; grid-template-columns: minmax(130px, .55fr) minmax(180px, 1.45fr) minmax(170px, .7fr); align-items: center; gap: 18px; }
+.period-bar-label { display: grid; gap: 3px; }
+.period-bar-label strong { font-size: .82rem; }
+.period-bar-label span,.period-values span { color: var(--dim); font-size: .72rem; }
+.period-values { display: grid; gap: 3px; text-align: right; }
+.period-values strong { color: var(--accent); font: 650 .78rem var(--mono); }
+.bar-pair { display: grid; gap: 7px; }
+.bar-track { height: 7px; overflow: hidden; border-radius: 999px; background: var(--deep); }
+.bar { display: block; height: 100%; min-width: 0; border-radius: inherit; transition: width .35s var(--ease-ui); }
+.bar-sales { background: var(--opening-balance); }
+.bar-payments { background: var(--accent); }
+.bar-product { background: var(--accent); }
+.bar-customer { background: var(--attention); }
+.chart-legend { display: flex; justify-content: flex-end; gap: 14px; margin-top: 18px; color: var(--dim); font-size: .68rem; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-legend i { width: 8px; height: 8px; border-radius: 50%; }
+.legend-sales { background: var(--opening-balance); }
+.legend-payments { background: var(--accent); }
+.collection-ring {
+  --collection-rate: 0deg;
+  width: 168px; height: 168px; margin: 20px auto 16px; display: grid; place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--collection-rate), var(--deep) 0);
+  position: relative;
+}
+.collection-ring::before { content: ""; position: absolute; inset: 12px; border-radius: 50%; background: var(--glass); }
+.collection-ring div { position: relative; z-index: 1; display: grid; text-align: center; }
+.collection-ring strong { font-size: 2rem; letter-spacing: -.04em; }
+.collection-ring span { color: var(--dim); font-size: .72rem; }
+.analytics-substats { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin-top: 10px; }
+.analytics-substats div { display: grid; gap: 5px; padding: 11px; border: 1px solid var(--line); border-radius: 10px; }
+.analytics-substats span { color: var(--dim); font-size: .68rem; }
+.analytics-substats strong { font: 650 .86rem var(--mono); }
+.horizontal-bar-row { display: grid; gap: 7px; }
+.horizontal-bar-row > div:first-child { display: flex; justify-content: space-between; gap: 12px; }
+.horizontal-bar-row span { overflow: hidden; color: var(--mid); font-size: .76rem; text-overflow: ellipsis; white-space: nowrap; }
+.horizontal-bar-row strong { flex: 0 0 auto; font: 650 .76rem var(--mono); }
 .period-chip,.role-chip {
   display: inline-flex;
   align-items: center;
@@ -839,6 +885,10 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .stats-grid { grid-template-columns: repeat(3,minmax(130px,1fr)); }
   .ledger-product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .dashboard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .analytics-grid { grid-template-columns: minmax(0, 1fr); }
+  .analytics-trend { grid-column: 1; }
+  .period-bar-row { grid-template-columns: minmax(120px, .55fr) minmax(150px, 1fr); }
+  .period-values { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0,1fr)); text-align: left; }
   .inventory-adjustment { grid-template-columns: 140px minmax(0,1fr); }
   .inventory-submit { grid-column: 1 / -1; align-items: center; justify-content: space-between; flex-direction: row; }
 }
@@ -904,6 +954,10 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .snapshot-stats { grid-template-columns: repeat(2,minmax(125px,1fr)); }
   .period-close-card .btn { width: 100%; }
   .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+  .period-bar-row { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .period-values { grid-column: 1; }
+  .analytics-substats { grid-template-columns: minmax(0, 1fr); }
+  .collection-ring { width: 150px; height: 150px; }
   .metric-card { min-height: 112px; }
   .stock-alert { align-items: flex-start; flex-direction: column; }
   .stock-alert p { text-align: left; }
