@@ -13,6 +13,32 @@ export type DashboardSummary = {
   low_stock_names: string[] | null;
 };
 
+export type PeriodAnalytics = {
+  label: string;
+  sales: number;
+  payments: number;
+  outstanding: number;
+};
+
+export type ProductAnalytics = {
+  name: string;
+  amount: number;
+};
+
+export type CustomerAnalytics = {
+  name: string;
+  balance: number;
+};
+
+export type DashboardAnalytics = {
+  periods: PeriodAnalytics[];
+  products: ProductAnalytics[];
+  topCustomers: CustomerAnalytics[];
+  dueCustomerCount: number;
+  collectionRate: number;
+  averageBalance: number;
+};
+
 export async function loadDashboardSummary(sb: any): Promise<DashboardSummary> {
   const { data: periodId, error: periodError } = await sb.rpc('ensure_open_period');
   if (periodError) throw new Error(periodError.message);
@@ -78,4 +104,110 @@ export function dashboardSoyaSummary(summary: DashboardSummary) {
     Number(summary.soya_multiplier),
     Number(summary.soya_adder),
   );
+}
+
+export async function loadDashboardAnalytics(sb: any): Promise<DashboardAnalytics> {
+  const { period, products, rows } = await loadLedger(sb);
+
+  let productTotals = new Map<string, number>();
+  let totalOpening = 0;
+  let totalCharges = 0;
+  let totalPaid = 0;
+  const balances: CustomerAnalytics[] = [];
+
+  for (const row of rows) {
+    totalOpening += row.opening;
+    totalPaid += row.paid;
+    let rowCharges = 0;
+    const lines = products.map((product: any) => {
+      const item = row.items[product.id];
+      const value = (item?.value ?? 0) + (product.code === 'balde' ? item?.adjustment ?? 0 : 0);
+      if (value > 0) {
+        const amount = product.pricing_mode === 'manual_amount'
+          ? value
+          : value * (item?.price ?? 0);
+        rowCharges += amount;
+        productTotals.set(product.name, (productTotals.get(product.name) ?? 0) + amount);
+      }
+      return product.pricing_mode === 'manual_amount'
+        ? { mode: 'manual_amount' as const, amount: value }
+        : { mode: 'unit_price' as const, quantity: value, unitPrice: item?.price ?? 0 };
+    });
+    totalCharges += rowCharges;
+    const balance = computeAccount({
+      previousBalance: row.opening,
+      charges: currentCharges(lines),
+      payment: row.paid,
+      markedAsChange: false,
+    }).newBalance;
+    if (balance > 0) balances.push({ name: row.name, balance });
+  }
+
+  balances.sort((a, b) => b.balance - a.balance);
+  const topCustomers = balances.slice(0, 5);
+  const productMix = [...productTotals.entries()]
+    .map(([name, amount]) => ({ name, amount }))
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 6);
+
+  const collectible = totalOpening + totalCharges;
+  const collectionRate = collectible > 0 ? Math.min((totalPaid / collectible) * 100, 100) : 0;
+  const averageBalance = balances.length > 0
+    ? balances.reduce((sum, customer) => sum + customer.balance, 0) / balances.length
+    : 0;
+
+  let periods: PeriodAnalytics[] = [];
+  try {
+    const { data: snapshots, error } = await sb
+      .from('period_snapshots')
+      .select('period_id,summary_totals,created_at')
+      .order('created_at', { ascending: false })
+      .limit(8);
+    if (error) throw new Error(error.message);
+
+    const ids = [...new Set((snapshots ?? []).map((snapshot: any) => snapshot.period_id))];
+    let periodLabels = new Map<string, string>();
+    if (ids.length > 0) {
+      const { data: periodRows, error: periodError } = await sb
+        .from('periods')
+        .select('id,label')
+        .in('id', ids);
+      if (periodError) throw new Error(periodError.message);
+      periodLabels = new Map((periodRows ?? []).map((item: any) => [item.id, item.label]));
+    }
+
+    const latestByPeriod = new Map<string, any>();
+    for (const snapshot of snapshots ?? []) {
+      if (!latestByPeriod.has(snapshot.period_id)) latestByPeriod.set(snapshot.period_id, snapshot);
+    }
+    periods = [...latestByPeriod.entries()]
+      .map(([periodId, snapshot]) => ({
+        label: periodLabels.get(periodId) ?? 'Period',
+        sales: Number(snapshot.summary_totals?.sales ?? 0),
+        payments: Number(snapshot.summary_totals?.payments ?? 0),
+        outstanding: Number(snapshot.summary_totals?.outstanding ?? 0),
+      }))
+      .reverse();
+  } catch (error) {
+    console.warn('Dashboard period analytics could not be loaded.', error);
+    periods = [];
+  }
+
+  if (periods.length === 0 && period) {
+    periods = [{
+      label: period.label,
+      sales: totalCharges,
+      payments: totalPaid,
+      outstanding: balances.reduce((sum, customer) => sum + customer.balance, 0),
+    }];
+  }
+
+  return {
+    periods,
+    products: productMix,
+    topCustomers,
+    dueCustomerCount: balances.length,
+    collectionRate,
+    averageBalance,
+  };
 }
