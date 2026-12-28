@@ -1,7 +1,10 @@
+import Link from 'next/link';
 import { requireUser } from '@/lib/auth';
 import { addCustomers } from '@/features/admin/actions';
 import CustomerDirectoryTable from '@/features/admin/CustomerDirectoryTable';
 import SubmitButton from '@/components/SubmitButton';
+
+const shortDateFormatter = new Intl.DateTimeFormat('en-PH');
 
 export default async function Customers({ searchParams }: { searchParams: Promise<{ q?: string; view?: string }> }) {
   const { sb, profile } = await requireUser();
@@ -24,8 +27,8 @@ export default async function Customers({ searchParams }: { searchParams: Promis
       <section className="card">
         <div className="list-toolbar">
           <div className="segmented">
-            <a className={status === 'active' ? 'selected' : ''} href={`/customers?view=active${q ? `&q=${encodeURIComponent(q)}` : ''}`}>Active</a>
-            <a className={status === 'archived' ? 'selected' : ''} href={`/customers?view=archived${q ? `&q=${encodeURIComponent(q)}` : ''}`}>Archived</a>
+            <Link className={status === 'active' ? 'selected' : ''} href={`/customers?view=active${q ? `&q=${encodeURIComponent(q)}` : ''}`}>Active</Link>
+            <Link className={status === 'archived' ? 'selected' : ''} href={`/customers?view=archived${q ? `&q=${encodeURIComponent(q)}` : ''}`}>Archived</Link>
           </div>
           <form method="get" className="search-field">
             <input type="hidden" name="view" value={status} />
@@ -37,7 +40,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
         <CustomerDirectoryTable
           customers={(data ?? []).map((customer: any) => ({
             ...customer,
-            createdAtLabel: new Date(customer.created_at).toLocaleDateString('en-PH'),
+            createdAtLabel: shortDateFormatter.format(new Date(customer.created_at)),
           }))}
           admin={admin}
           status={status}

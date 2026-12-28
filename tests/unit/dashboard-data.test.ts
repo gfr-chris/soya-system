@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadStock } from '@/features/inventory/data';
 import { loadLedger } from '@/features/ledger/data';
-import { dashboardSoyaSummary, loadDashboardSummary } from '@/features/dashboard/data';
+import { dashboardSoyaSummary, loadDashboardAnalytics, loadDashboardSummary } from '@/features/dashboard/data';
 
 vi.mock('@/features/inventory/data', () => ({ loadStock: vi.fn() }));
 vi.mock('@/features/ledger/data', () => ({ loadLedger: vi.fn() }));
@@ -59,5 +59,79 @@ describe('dashboard summary loading', () => {
       low_stock_names: ['3oz Cup'],
     });
     expect(dashboardSoyaSummary(summary)).toBe(6);
+  });
+
+  it('keeps closed-period analytics intact when business_expenses is not yet deployed', async () => {
+    vi.mocked(loadLedger).mockResolvedValue({
+      period: { id: 'open-1', label: 'Current Week' },
+      products: [{ id: 'balde', code: 'balde', name: 'Balde', pricing_mode: 'unit_price' }],
+      rows: [{
+        accountId: 'acc-1',
+        customerId: 'cust-1',
+        name: 'Ana',
+        opening: 0,
+        paid: 50,
+        items: { balde: { value: 2, adjustment: 0, price: 50 } },
+      }],
+    });
+
+    const sb = {
+      from: (table: string) => {
+        if (table === 'periods') {
+          return {
+            select: () => ({
+              eq: () => ({
+                order: () => ({
+                  limit: async () => ({
+                    data: [{
+                      id: 'closed-1',
+                      label: 'Last Week',
+                      starts_at: '2026-12-01T00:00:00Z',
+                      ends_at: '2026-12-08T00:00:00Z',
+                      expenses_reviewed_at: null,
+                    }],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'period_snapshots') {
+          return {
+            select: () => ({
+              in: () => ({
+                order: () => ({
+                  limit: async () => ({
+                    data: [{
+                      period_id: 'closed-1',
+                      created_at: '2026-12-08T01:00:00Z',
+                      summary_totals: { sales: 500, payments: 450, outstanding: 50 },
+                    }],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        return {
+          select: () => ({
+            in: () => ({
+              order: async () => ({
+                data: null,
+                error: { code: '42P01', message: 'relation "public.business_expenses" does not exist' },
+              }),
+            }),
+          }),
+        };
+      },
+    };
+
+    const analytics = await loadDashboardAnalytics(sb);
+    expect(analytics.expenseTrackingReady).toBe(false);
+    expect(analytics.periods).toEqual([{ label: 'Last Week', sales: 500, payments: 450, outstanding: 50 }]);
+    expect(analytics.collectionRate).toBe(50);
+    expect(analytics.topCustomers).toEqual([{ name: 'Ana', balance: 50 }]);
   });
 });

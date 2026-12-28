@@ -124,9 +124,20 @@ export function dashboardSoyaSummary(summary: DashboardSummary) {
 }
 
 export async function loadDashboardAnalytics(sb: any, includeCurrentExpenses = false): Promise<DashboardAnalytics> {
-  const { period, products, rows } = await loadLedger(sb);
+  const closedPeriodsPromise = Promise.resolve(
+    sb.from?.('periods')
+      ?.select('id,label,starts_at,ends_at,expenses_reviewed_at')
+      ?.eq('status', 'closed')
+      ?.order('ends_at', { ascending: false })
+      ?.limit(52) ?? { data: [], error: null },
+  ).catch((error: unknown) => ({ data: null, error }));
 
-  let productTotals = new Map<string, number>();
+  const [{ period, products, rows }, closedPeriodsResult] = await Promise.all([
+    loadLedger(sb),
+    closedPeriodsPromise,
+  ]);
+
+  const productTotals = new Map<string, number>();
   let totalOpening = 0;
   let totalCharges = 0;
   let totalPaid = 0;
@@ -180,36 +191,41 @@ export async function loadDashboardAnalytics(sb: any, includeCurrentExpenses = f
   let currentPeriodExpenseTotal = 0;
   let expenseTrackingReady = true;
   try {
-    const { data: closedPeriodRows, error: periodError } = await sb.from('periods')
-      .select('id,label,starts_at,ends_at,expenses_reviewed_at')
-      .eq('status', 'closed').order('ends_at', { ascending: false }).limit(52);
-    if (periodError) throw new Error(periodError.message);
+    const { data: closedPeriodRows, error: periodError } = closedPeriodsResult as { data: any[] | null; error: any };
+    if (periodError) throw new Error(periodError.message ?? String(periodError));
     const closedPeriodIds = (closedPeriodRows ?? []).map((item: any) => item.id);
     const expensePeriodIds = [...closedPeriodIds, ...(includeCurrentExpenses && period?.id ? [period.id] : [])];
-    let snapshots: any[] = [];
+
+    const [snapshotsResult, expensesResult] = await Promise.all([
+      closedPeriodIds.length > 0
+        ? sb.from('period_snapshots')
+            .select('period_id,summary_totals,created_at')
+            .in('period_id', closedPeriodIds)
+            .order('created_at', { ascending: false })
+            .limit(1000)
+        : Promise.resolve({ data: [], error: null }),
+      expensePeriodIds.length > 0
+        ? Promise.resolve(
+            sb.from('business_expenses')
+              .select('id,period_id,expense_date,category,description,amount')
+              .in('period_id', expensePeriodIds)
+              .order('expense_date', { ascending: false }),
+          ).catch((error: unknown) => ({ data: null, error }))
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+
+    if (snapshotsResult.error) throw new Error(snapshotsResult.error.message);
+    const snapshots: any[] = snapshotsResult.data ?? [];
+
     let expenseRows: any[] = [];
-    if (closedPeriodIds.length > 0) {
-      const { data, error } = await sb.from('period_snapshots')
-        .select('period_id,summary_totals,created_at')
-        .in('period_id', closedPeriodIds)
-        .order('created_at', { ascending: false })
-        .limit(1000);
-      if (error) throw new Error(error.message);
-      snapshots = data ?? [];
+    if (expensesResult.error) {
+      expenseTrackingReady = false;
+    } else {
+      expenseRows = expensesResult.data ?? [];
     }
-    if (expensePeriodIds.length > 0) {
-      const { data, error } = await sb.from('business_expenses')
-        .select('id,period_id,expense_date,category,description,amount')
-        .in('period_id', expensePeriodIds)
-        .order('expense_date', { ascending: false });
-      if (error) {
-        expenseTrackingReady = false;
-        throw new Error(error.message);
-      }
-      expenseRows = data ?? [];
-    }
+
     const latestByPeriod = new Map<string, any>();
-    for (const snapshot of snapshots ?? []) {
+    for (const snapshot of snapshots) {
       if (!latestByPeriod.has(snapshot.period_id)) latestByPeriod.set(snapshot.period_id, snapshot);
     }
     const expenseTotals = new Map<string, number>();
@@ -225,7 +241,7 @@ export async function loadDashboardAnalytics(sb: any, includeCurrentExpenses = f
         sales: Number(snapshot.summary_totals?.sales ?? 0),
         collections: Number(snapshot.summary_totals?.payments ?? 0),
         expenses: expenseTotals.get(closedPeriod.id) ?? 0,
-        expensesReviewed: Boolean(closedPeriod.expenses_reviewed_at),
+        expensesReviewed: expenseTrackingReady && Boolean(closedPeriod.expenses_reviewed_at),
         outstanding: Number(snapshot.summary_totals?.outstanding ?? 0),
       }];
     });
@@ -241,7 +257,7 @@ export async function loadDashboardAnalytics(sb: any, includeCurrentExpenses = f
         outstanding: Number(snapshot.summary_totals?.outstanding ?? 0),
       }];
     }).slice(-8);
-    if (includeCurrentExpenses && period?.id) {
+    if (includeCurrentExpenses && period?.id && expenseTrackingReady) {
       expenseEntries = expenseRows.filter((expense) => expense.period_id === period.id).map((expense) => ({
         id: expense.id,
         expense_date: expense.expense_date,
