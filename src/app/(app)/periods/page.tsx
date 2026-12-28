@@ -11,13 +11,17 @@ import SubmitButton from '@/components/SubmitButton';
 export default async function Periods({ searchParams }: { searchParams: Promise<{ snapshot?: string }> }) {
   const { sb, profile } = await requireUser();
   const isAdmin = profile.role !== 'staff';
-  const { error: ensureError } = await sb.rpc('ensure_open_period');
-  if (ensureError) throw new Error(ensureError.message);
-
   const { snapshot: selectedId } = await searchParams;
   const validSnapshotId = selectedId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(selectedId);
+
+  const openPeriodPromise = (async () => {
+    const { error: ensureError } = await sb.rpc('ensure_open_period');
+    if (ensureError) throw new Error(ensureError.message);
+    return sb.from('periods').select('id,label').eq('status', 'open').maybeSingle();
+  })();
+
   const [{ data: open, error: openError }, { data: snaps, error: snapshotsError }, { data: selected, error: selectedError }] = await Promise.all([
-    sb.from('periods').select('id,label').eq('status', 'open').maybeSingle(),
+    openPeriodPromise,
     sb.from('period_snapshots').select('id,period_id,created_at,summary_totals').order('created_at', { ascending: false }),
     validSnapshotId
       ? sb.from('period_snapshots').select('id,period_id,created_at,summary_totals').eq('id', selectedId).maybeSingle()
@@ -35,9 +39,14 @@ export default async function Periods({ searchParams }: { searchParams: Promise<
   }
   const latestSnapshots = [...latestSnapshotsByPeriod.values()];
   const periodIds = [...new Set([...(snaps ?? []).map((snapshot: any) => snapshot.period_id), selected?.period_id].filter(Boolean))];
-  const { data: historicalPeriods, error: periodsError } = periodIds.length
-    ? await sb.from('periods').select('id,label,status,ends_at').in('id', periodIds)
-    : { data: [], error: null };
+  const [{ data: historicalPeriods, error: periodsError }, candidateHistoricalLedger] = await Promise.all([
+    periodIds.length
+      ? sb.from('periods').select('id,label,status,ends_at').in('id', periodIds)
+      : Promise.resolve({ data: [], error: null }),
+    selected?.period_id
+      ? loadHistoricalLedger(sb, selected.period_id).catch(() => null)
+      : Promise.resolve(null),
+  ]);
   if (periodsError) throw new Error(periodsError.message);
   const periodDetails = new Map((historicalPeriods ?? []).map((period: any) => [period.id, period]));
   const selectedPeriod = selected ? periodDetails.get(selected.period_id) : null;
@@ -45,7 +54,7 @@ export default async function Periods({ searchParams }: { searchParams: Promise<
     ? latestSnapshotsByPeriod.get(selected.period_id) ?? selected
     : null;
   const historicalLedger = selected && selectedPeriod?.status === 'closed'
-    ? await loadHistoricalLedger(sb, selected.period_id)
+    ? candidateHistoricalLedger
     : null;
   const sourceLabel = selectedPeriod?.label ?? 'historical period';
 

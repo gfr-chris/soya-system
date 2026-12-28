@@ -28,7 +28,10 @@ export async function GET() {
       const { data: page, error } = await sb.from(t).select('*')
         .order(BACKUP_ORDER_COLUMNS[t], { ascending: true })
         .range(offset, offset + pageSize - 1);
-      if (error) return Response.json({ error: error.message }, { status: 500 });
+      if (error) {
+        if (t === 'business_expenses' && (error.code === '42P01' || error.code === 'PGRST205')) break;
+        return Response.json({ error: error.message }, { status: 500 });
+      }
       tableRows.push(...(page ?? []));
       if (!page || page.length < pageSize) break;
     }

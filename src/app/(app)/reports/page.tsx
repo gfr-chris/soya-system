@@ -25,8 +25,9 @@ export default async function Reports() {
                 ? { mode: 'manual_amount' as const, amount: v }
                 : { mode: 'unit_price' as const, quantity: v, unitPrice: item?.price ?? 0 };
             }));
+            const { newBalance } = computeAccount({ previousBalance: r.opening, charges: c, payment: r.paid, markedAsChange: false });
             return <tr key={r.accountId}><td>{r.name}</td><td>{peso(r.opening)}</td><td>{peso(c)}</td><td>{peso(r.paid)}</td>
-              <td className={computeAccount({ previousBalance: r.opening, charges: c, payment: r.paid, markedAsChange: false }).newBalance > 0 ? 'balance-owed' : ''}>{peso(computeAccount({ previousBalance: r.opening, charges: c, payment: r.paid, markedAsChange: false }).newBalance)}</td></tr>;
+              <td className={newBalance > 0 ? 'balance-owed' : ''}>{peso(newBalance)}</td></tr>;
           })}</tbody>
         </table>
       </section>

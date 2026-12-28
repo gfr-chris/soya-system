@@ -8,7 +8,10 @@ export type LedgerRow = {
   items: Record<string, { value: number; adjustment?: number; price: number | null }>;
 };
 
-export async function loadLedger(sb: any) {
+type LoadedLedger = { period: any; products: any[]; rows: LedgerRow[] };
+const ledgerRequestCache = new WeakMap<object, Promise<LoadedLedger>>();
+
+async function queryOpenLedger(sb: any): Promise<LoadedLedger> {
   const { data: periodId, error: ensureError } = await sb.rpc('ensure_open_period');
   if (ensureError) throw new Error(ensureError.message);
   const [{ data: period, error: periodError }, { data: products, error: productsError }, { data: accounts, error: accountsError }] = await Promise.all([
@@ -32,6 +35,18 @@ export async function loadLedger(sb: any) {
     }))
     .sort((a: LedgerRow, b: LedgerRow) => a.name.localeCompare(b.name));
   return { period, products: products ?? [], rows };
+}
+
+export async function loadLedger(sb: any): Promise<LoadedLedger> {
+  if (typeof sb !== 'object' || sb === null) return queryOpenLedger(sb);
+  const existing = ledgerRequestCache.get(sb);
+  if (existing) return existing;
+  const pending = queryOpenLedger(sb).catch((error) => {
+    ledgerRequestCache.delete(sb);
+    throw error;
+  });
+  ledgerRequestCache.set(sb, pending);
+  return pending;
 }
 
 export async function loadHistoricalLedger(sb: any, periodId: string) {
