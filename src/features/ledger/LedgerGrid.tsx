@@ -9,6 +9,7 @@ import {
   useState,
   useTransition,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -36,6 +37,7 @@ type D = {
 type Formula = { multiplier: number; adder: number };
 type LedgerView = 'cards' | 'table';
 type LedgerDensity = 'comfortable' | 'compact';
+type QuickFilter = 'all' | 'due' | 'ordered' | 'dirty';
 type BusyAction = { kind: 'row'; accountId: string } | { kind: 'all' } | null;
 type ClearStep = 'fields' | 'customers' | null;
 type ClearPreset = 'all' | 'leave_balances' | 'custom';
@@ -130,10 +132,12 @@ type SharedRowProps = {
   onUpdateProduct: (row: LedgerRow, product: P, raw: string) => void;
   onUpdateOpening: (row: LedgerRow, raw: string) => void;
   onUpdatePayment: (row: LedgerRow, raw: string) => void;
+  onPayFull: (row: LedgerRow, charges: number) => void;
   onToggleMarkChange: (row: LedgerRow) => void;
   onUpdateBaldeOrder: (row: LedgerRow, raw: string) => void;
   onStepBalde: (row: LedgerRow, delta: number) => void;
   onSaveRow: (row: LedgerRow) => void;
+  onDiscardRow: (row: LedgerRow) => void;
   onDragStartCustomer: (event: DragEvent<HTMLButtonElement>, customerId: string) => void;
   onDragEndCustomer: () => void;
   onDropCustomer: (event: DragEvent<HTMLElement>, targetId: string) => void;
@@ -236,10 +240,12 @@ const LedgerCustomerCard = memo(function LedgerCustomerCard({
   onUpdateProduct,
   onUpdateOpening,
   onUpdatePayment,
+  onPayFull,
   onToggleMarkChange,
   onUpdateBaldeOrder,
   onStepBalde,
   onSaveRow,
+  onDiscardRow,
   onDragStartCustomer,
   onDragEndCustomer,
   onDropCustomer,
@@ -257,6 +263,10 @@ const LedgerCustomerCard = memo(function LedgerCustomerCard({
   const paymentOverage = isHistorical
     ? account.potentialOverpayment
     : Math.max(account.potentialOverpayment - Math.max(row.paid - account.overallBalance, 0), 0);
+  const remainingUnpaid = isHistorical
+    ? account.overallBalance
+    : Math.max(Math.round((account.overallBalance - row.paid) * 100) / 100, 0);
+  const canPayFull = account.newBalance > 0 && remainingUnpaid > 0;
   const baldeTotal = getBaldeQuantity(row, draft, baldeProduct);
   const baldeAdjustment = getBaldeAdjustment(row, draft, baldeProduct);
   const baldeInvalid = isBaldeOrderInvalid(row, draft, baldeProduct);
@@ -355,8 +365,19 @@ const LedgerCustomerCard = memo(function LedgerCustomerCard({
       <footer className="ledger-customer-summary">
         <div><span>Current sales</span><strong className="current-total">{money(charges)}</strong></div>
         <div><span>Overall balance</span><strong>{money(account.overallBalance)}</strong></div>
-        <label className="ledger-payment-field">
-          <span>{isHistorical ? 'Day payment total' : 'Payment'}</span>
+        <div className="ledger-payment-field">
+          <div className="ledger-payment-label-row">
+            <span>{isHistorical ? 'Day payment total' : 'Payment'}</span>
+            {canPayFull && (
+              <button
+                type="button"
+                className="ledger-pay-full-btn"
+                disabled={pending}
+                title={`Fill exact balance due (${money(remainingUnpaid)})`}
+                onClick={() => onPayFull(row, charges)}
+              >Pay full</button>
+            )}
+          </div>
           <input
             className="inp"
             type="number"
@@ -369,7 +390,7 @@ const LedgerCustomerCard = memo(function LedgerCustomerCard({
             disabled={pending}
             onChange={(event) => onUpdatePayment(row, event.target.value)}
           />
-        </label>
+        </div>
         <div className="ledger-change-field">
           <span>Change</span>
           {paymentOverage > 0 && (isHistorical ? appliedPayment > 0 : (draft?.payment ?? 0) > 0)
@@ -391,15 +412,26 @@ const LedgerCustomerCard = memo(function LedgerCustomerCard({
           <span>New balance</span>
           <strong className={`new-balance${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</strong>
         </div>
-        <button
-          type="button"
-          className="btn ledger-row-save"
-          disabled={(!draft && !isSaved) || pending}
-          aria-busy={isSaving || undefined}
-          onClick={() => onSaveRow(row)}
-        >
-          {isSaving ? 'Saving…' : isSaved ? 'Saved' : 'Save'}
-        </button>
+        <div className="ledger-row-actions ledger-row-save">
+          {draft && (
+            <button
+              type="button"
+              className="btn sec ledger-row-undo"
+              disabled={pending}
+              title={`Discard unsaved changes for ${row.name}`}
+              onClick={() => onDiscardRow(row)}
+            >Undo</button>
+          )}
+          <button
+            type="button"
+            className="btn"
+            disabled={(!draft && !isSaved) || pending}
+            aria-busy={isSaving || undefined}
+            onClick={() => onSaveRow(row)}
+          >
+            {isSaving ? 'Saving…' : isSaved ? 'Saved' : 'Save'}
+          </button>
+        </div>
       </footer>
     </article>
   );
@@ -423,10 +455,12 @@ const LedgerCustomerTableRow = memo(function LedgerCustomerTableRow({
   onUpdateProduct,
   onUpdateOpening,
   onUpdatePayment,
+  onPayFull,
   onToggleMarkChange,
   onUpdateBaldeOrder,
   onStepBalde,
   onSaveRow,
+  onDiscardRow,
   onDragStartCustomer,
   onDragEndCustomer,
   onDropCustomer,
@@ -447,6 +481,10 @@ const LedgerCustomerTableRow = memo(function LedgerCustomerTableRow({
   const paymentOverage = isHistorical
     ? account.potentialOverpayment
     : Math.max(account.potentialOverpayment - Math.max(row.paid - account.overallBalance, 0), 0);
+  const remainingUnpaid = isHistorical
+    ? account.overallBalance
+    : Math.max(Math.round((account.overallBalance - row.paid) * 100) / 100, 0);
+  const canPayFull = account.newBalance > 0 && remainingUnpaid > 0;
 
   return (
     <tr
@@ -479,6 +517,7 @@ const LedgerCustomerTableRow = memo(function LedgerCustomerTableRow({
                   className="inp ledger-table-input balde-initial-input"
                   type="text"
                   inputMode="decimal"
+                  data-col-key={`product:${product.id}`}
                   aria-label={`Initial Balde order for ${row.name}`}
                   value={getBaldeOrderInput(row, draft, product)}
                   aria-invalid={baldeInvalid || undefined}
@@ -507,6 +546,7 @@ const LedgerCustomerTableRow = memo(function LedgerCustomerTableRow({
                 min={0}
                 step={product.pricing_mode === 'manual_amount' ? 0.01 : 1}
                 inputMode="decimal"
+                data-col-key={`product:${product.id}`}
                 aria-label={`${labels[product.code] ?? product.name} for ${row.name}`}
                 value={inputValue(getProductVal(row, draft, product))}
                 onChange={(event) => onUpdateProduct(row, product, event.target.value)}
@@ -523,6 +563,7 @@ const LedgerCustomerTableRow = memo(function LedgerCustomerTableRow({
           min={0}
           step={0.01}
           inputMode="decimal"
+          data-col-key="opening"
           aria-label={`Previous balance for ${row.name}`}
           value={inputValue(previousBalance)}
           disabled={pending}
@@ -531,17 +572,29 @@ const LedgerCustomerTableRow = memo(function LedgerCustomerTableRow({
       </td>
       <td className="ledger-table-money">{money(account.overallBalance)}</td>
       <td>
-        <input
-          className="inp ledger-table-input"
-          type="number"
-          min={0}
-          step={0.01}
-          inputMode="decimal"
-          aria-label={`Payment for ${row.name}`}
-          value={inputValue(isHistorical ? appliedPayment : draft?.payment ?? 0)}
-          disabled={pending}
-          onChange={(event) => onUpdatePayment(row, event.target.value)}
-        />
+        <div className="ledger-table-payment-cell">
+          <input
+            className="inp ledger-table-input"
+            type="number"
+            min={0}
+            step={0.01}
+            inputMode="decimal"
+            data-col-key="payment"
+            aria-label={`Payment for ${row.name}`}
+            value={inputValue(isHistorical ? appliedPayment : draft?.payment ?? 0)}
+            disabled={pending}
+            onChange={(event) => onUpdatePayment(row, event.target.value)}
+          />
+          {canPayFull && (
+            <button
+              type="button"
+              className="ledger-pay-full-btn"
+              disabled={pending}
+              title={`Fill exact balance due (${money(remainingUnpaid)})`}
+              onClick={() => onPayFull(row, charges)}
+            >Full</button>
+          )}
+        </div>
       </td>
       <td className="ledger-table-money">
         {paymentOverage > 0 && (isHistorical ? appliedPayment > 0 : (draft?.payment ?? 0) > 0)
@@ -561,15 +614,26 @@ const LedgerCustomerTableRow = memo(function LedgerCustomerTableRow({
       </td>
       <td className={`ledger-table-money${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</td>
       <td>
-        <button
-          type="button"
-          className="btn ledger-table-save"
-          disabled={(!draft && !isSaved) || pending}
-          aria-busy={isSaving || undefined}
-          onClick={() => onSaveRow(row)}
-        >
-          {isSaving ? 'Saving…' : isSaved ? 'Saved' : 'Save'}
-        </button>
+        <div className="ledger-table-row-actions">
+          <button
+            type="button"
+            className="btn ledger-table-save"
+            disabled={(!draft && !isSaved) || pending}
+            aria-busy={isSaving || undefined}
+            onClick={() => onSaveRow(row)}
+          >
+            {isSaving ? 'Saving…' : isSaved ? 'Saved' : 'Save'}
+          </button>
+          {draft && (
+            <button
+              type="button"
+              className="btn sec ledger-table-undo"
+              disabled={pending}
+              title={`Discard unsaved changes for ${row.name}`}
+              onClick={() => onDiscardRow(row)}
+            >Undo</button>
+          )}
+        </div>
       </td>
     </tr>
   );
@@ -589,6 +653,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const [msg, setMsg] = useState('');
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [view, setView] = useState<LedgerView>('cards');
   const [density, setDensity] = useState<LedgerDensity>('comfortable');
   const [sortMode, setSortMode] = useState<LedgerSortMode>('name');
@@ -761,6 +826,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
 
   const ledgerTotals = useMemo(() => {
     const balances = new Map<string, number>();
+    const dueAccounts = new Set<string>();
+    const orderedAccounts = new Set<string>();
     const needsBalanceOrder = sortMode === 'balance_high' || sortMode === 'balance_low';
     const totals = rows.reduce((summary, row) => {
       const draft = d[row.accountId];
@@ -774,6 +841,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
         markedAsChange: getMarkedChange(row, draft, isHistorical),
       });
       if (needsBalanceOrder) balances.set(row.customerId, account.newBalance);
+      if (account.newBalance > 0) dueAccounts.add(row.accountId);
+      if (charges > 0) orderedAccounts.add(row.accountId);
       summary.sales += charges;
       summary.payments += payment;
       summary.previous += openingBalance;
@@ -793,7 +862,13 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       shortage: Math.max(-totals.baldeAdjustment, 0),
       hasAdjustments: totals.hasBaldeAdjustments,
     };
-    return { ...totals, baldeDistribution, balanceByCustomer: needsBalanceOrder ? balances : emptyBalanceMap };
+    return {
+      ...totals,
+      baldeDistribution,
+      dueAccounts,
+      orderedAccounts,
+      balanceByCustomer: needsBalanceOrder ? balances : emptyBalanceMap,
+    };
   }, [rows, rowCharges, d, isHistorical, baldeProduct, sortMode]);
 
   const balanceByCustomer = ledgerTotals.balanceByCustomer;
@@ -804,9 +879,14 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
 
   const visibleRows = useMemo(() => {
     const normalizedQuery = deferredQuery.trim().toLocaleLowerCase();
-    if (!normalizedQuery) return orderedRows;
-    return orderedRows.filter((row) => row.name.toLocaleLowerCase().includes(normalizedQuery));
-  }, [orderedRows, deferredQuery]);
+    return orderedRows.filter((row) => {
+      if (normalizedQuery && !row.name.toLocaleLowerCase().includes(normalizedQuery)) return false;
+      if (quickFilter === 'due') return ledgerTotals.dueAccounts.has(row.accountId);
+      if (quickFilter === 'ordered') return ledgerTotals.orderedAccounts.has(row.accountId);
+      if (quickFilter === 'dirty') return Boolean(d[row.accountId]);
+      return true;
+    });
+  }, [orderedRows, deferredQuery, quickFilter, ledgerTotals.dueAccounts, ledgerTotals.orderedAccounts, d]);
 
   const visibleClearCustomers = useMemo(() => {
     const search = clearCustomerSearch.trim().toLocaleLowerCase();
@@ -1001,6 +1081,29 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     editRow(r, (s) => hist ? ({ ...s, paymentTotal: next }) : ({ ...s, payment: next }));
   }, [editRow]);
 
+  const handlePayFull = useCallback((r: LedgerRow, charges: number) => {
+    const { d: drafts, isHistorical: hist } = latestRef.current;
+    const draft = drafts[r.accountId];
+    const openingBalance = getOpeningBalance(r, draft);
+    const overall = Math.round((openingBalance + charges) * 100) / 100;
+    if (hist) {
+      editRow(r, (s) => ({ ...s, paymentTotal: overall, mark: false }));
+    } else {
+      const remaining = Math.max(Math.round((overall - r.paid) * 100) / 100, 0);
+      editRow(r, (s) => ({ ...s, payment: remaining, mark: false }));
+    }
+  }, [editRow]);
+
+  const handleDiscardRow = useCallback((r: LedgerRow) => {
+    setD((current) => {
+      if (!current[r.accountId]) return current;
+      const next = { ...current };
+      delete next[r.accountId];
+      return next;
+    });
+    setMsg(`Discarded unsaved edits for ${r.name}`);
+  }, []);
+
   const handleToggleMarkChange = useCallback((r: LedgerRow) => {
     editRow(r, (s) => ({ ...s, mark: !s.mark }));
   }, [editRow]);
@@ -1076,6 +1179,47 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     if (sourceId) moveCustomer(sourceId, targetId);
     setDraggingCustomer(null);
   }, [moveCustomer]);
+
+  // Excel-like vertical & horizontal keyboard navigation across Table cells
+  const handleTableKeyDown = useCallback((event: ReactKeyboardEvent<HTMLTableElement>) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    const colKey = target.dataset.colKey;
+    if (!colKey) return;
+
+    if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const moveDown = event.key === 'ArrowDown' || (event.key === 'Enter' && !event.shiftKey);
+      const rowEl = target.closest('tr');
+      if (!rowEl) return;
+      const sibling = moveDown ? rowEl.nextElementSibling : rowEl.previousElementSibling;
+      const nextInput = sibling?.querySelector<HTMLInputElement>(
+        `input[data-col-key="${CSS.escape(colKey)}"]:not(:disabled)`,
+      );
+      if (nextInput) {
+        event.preventDefault();
+        nextInput.focus();
+        nextInput.select();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        // Prevent accidental value stepping when already at the top/bottom row
+        event.preventDefault();
+      }
+      return;
+    }
+
+    if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && (event.altKey || target.value === '')) {
+      const rowEl = target.closest('tr');
+      if (!rowEl) return;
+      const rowInputs = [...rowEl.querySelectorAll<HTMLInputElement>('input[data-col-key]:not(:disabled)')];
+      const currentIdx = rowInputs.indexOf(target);
+      if (currentIdx < 0) return;
+      const nextInput = rowInputs[currentIdx + (event.key === 'ArrowRight' ? 1 : -1)];
+      if (nextInput) {
+        event.preventDefault();
+        nextInput.focus();
+        nextInput.select();
+      }
+    }
+  }, []);
 
   const handleSaveRow = useCallback((r: LedgerRow) => {
     const { d: drafts, baldeProduct: bp, isHistorical: hist, periodId: pid } = latestRef.current;
@@ -1416,10 +1560,18 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   return (
     <div className={`ledger-page ledger-reference${density === 'compact' ? ' is-compact' : ''}`}>
       {dirty && <div className="ledger-unsaved-bar" style={{ top: `${topbarOffset}px` }} role="region" aria-label="Unsaved ledger changes">
-        <span aria-live="polite">Unsaved changes · {dirtyCount} {dirtyCount === 1 ? 'customer' : 'customers'}</span>
-        <button type="button" className="btn" disabled={pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={() => saveAll()}>
-          {busyAction?.kind === 'all' ? 'Saving…' : 'Save changes'}
-        </button>
+        <span aria-live="polite">Unsaved changes · {dirtyCount} {dirtyCount === 1 ? 'customer' : 'customers'} <small className="ledger-shortcut-hint">(Ctrl+S)</small></span>
+        <div className="ledger-unsaved-bar-actions">
+          <button type="button" className="btn sec" disabled={pending} onClick={() => {
+            if (window.confirm(`Discard all unsaved edits for ${dirtyCount} ${dirtyCount === 1 ? 'customer' : 'customers'}?`)) {
+              setD({});
+              setMsg('Discarded all unsaved edits');
+            }
+          }}>Discard all</button>
+          <button type="button" className="btn" disabled={pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={() => saveAll()}>
+            {busyAction?.kind === 'all' ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
       </div>}
       <section className="ledger-stats" aria-label="Period summary">
         <div><span>Entries</span><strong>{rows.length}</strong></div>
@@ -1435,6 +1587,22 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
             <span className="sr-only">Filter customers by name</span>
             <input className="inp" type="search" placeholder="Filter by customer name…" value={query} onChange={(e) => setQuery(e.target.value)} />
           </label>
+          <div className="ledger-view-toggle ledger-quick-filters" role="group" aria-label="Quick customer filters">
+            <button type="button" className={`btn sec${quickFilter === 'all' ? ' is-selected' : ''}`} aria-pressed={quickFilter === 'all'} onClick={() => setQuickFilter('all')}>
+              All ({rows.length})
+            </button>
+            <button type="button" className={`btn sec${quickFilter === 'due' ? ' is-selected' : ''}`} aria-pressed={quickFilter === 'due'} onClick={() => setQuickFilter('due')}>
+              Balance due ({ledgerTotals.dueAccounts.size})
+            </button>
+            <button type="button" className={`btn sec${quickFilter === 'ordered' ? ' is-selected' : ''}`} aria-pressed={quickFilter === 'ordered'} onClick={() => setQuickFilter('ordered')}>
+              Ordered ({ledgerTotals.orderedAccounts.size})
+            </button>
+            {dirtyCount > 0 && (
+              <button type="button" className={`btn sec${quickFilter === 'dirty' ? ' is-selected' : ''}`} aria-pressed={quickFilter === 'dirty'} onClick={() => setQuickFilter('dirty')}>
+                Unsaved ({dirtyCount})
+              </button>
+            )}
+          </div>
           <label className="ledger-sort-control">
             <span>Order</span>
             <select className="inp" value={sortMode} onChange={(event) => {
@@ -1488,7 +1656,16 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           </button>
         </div>
       </div>
-      {visibleRows.length === 0 ? <p className="empty-state">No customers match this search.</p> : view === 'cards' ? (
+      {visibleRows.length === 0 ? (
+        <div className="card empty-state">
+          <p style={{ margin: '0 0 10px' }}>No customers match the active search or filter.</p>
+          {(query || quickFilter !== 'all') && (
+            <button type="button" className="btn sec" onClick={() => { setQuery(''); setQuickFilter('all'); }}>
+              Reset filters
+            </button>
+          )}
+        </div>
+      ) : view === 'cards' ? (
         <div className="ledger-customer-list">
           {visibleRows.map((r, index) => (
             <LedgerCustomerCard
@@ -1510,10 +1687,12 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
               onUpdateProduct={handleUpdateProduct}
               onUpdateOpening={handleUpdateOpening}
               onUpdatePayment={handleUpdatePayment}
+              onPayFull={handlePayFull}
               onToggleMarkChange={handleToggleMarkChange}
               onUpdateBaldeOrder={handleUpdateBaldeOrder}
               onStepBalde={handleStepBalde}
               onSaveRow={handleSaveRow}
+              onDiscardRow={handleDiscardRow}
               onDragStartCustomer={handleDragStartCustomer}
               onDragEndCustomer={handleDragEndCustomer}
               onDropCustomer={handleDropCustomer}
@@ -1527,7 +1706,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           <div className="ledger-sticky-header-inner" />
         </div>
         <div ref={tableScrollRef} className="ledger-table-scroll">
-          <table className="ledger-grid-table">
+          <table className="ledger-grid-table" onKeyDown={handleTableKeyDown}>
             <thead><tr>
               <th><span className="ledger-column-label customer-column-label">Customer</span></th>
               {products.map((product) => <th key={product.id}><span className="ledger-column-label">{labels[product.code] ?? product.name}</span></th>)}
@@ -1572,10 +1751,12 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
                 onUpdateProduct={handleUpdateProduct}
                 onUpdateOpening={handleUpdateOpening}
                 onUpdatePayment={handleUpdatePayment}
+                onPayFull={handlePayFull}
                 onToggleMarkChange={handleToggleMarkChange}
                 onUpdateBaldeOrder={handleUpdateBaldeOrder}
                 onStepBalde={handleStepBalde}
                 onSaveRow={handleSaveRow}
+                onDiscardRow={handleDiscardRow}
                 onDragStartCustomer={handleDragStartCustomer}
                 onDragEndCustomer={handleDragEndCustomer}
                 onDropCustomer={handleDropCustomer}

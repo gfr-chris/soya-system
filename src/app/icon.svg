@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#248964" />
+      <stop offset="1" stop-color="#104e38" />
+    </linearGradient>
+    <linearGradient id="bean" x1="18" y1="18" x2="46" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" />
+      <stop offset="1" stop-color="#e5f4ec" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)" />
+  <rect x="3" y="3" width="58" height="58" rx="15" stroke="#ffffff" stroke-opacity="0.24" stroke-width="2" />
+  <g transform="translate(8 8) scale(2)">
+    <path
+      d="M5.2 18.8C4.3 11.1 11.1 4.3 18.8 5.2C19.7 12.9 12.9 19.7 5.2 18.8Z"
+      fill="#ffffff"
+      fill-opacity="0.2"
+      stroke="url(#bean)"
+      stroke-width="1.85"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M18.5 5.5C19.3 4.4 20.3 3.8 21.3 3.7"
+      stroke="#ffffff"
+      stroke-width="1.75"
+      stroke-linecap="round"
+    />
+    <circle cx="9.75" cy="14.25" r="2.3" fill="url(#bean)" />
+    <circle cx="14.25" cy="9.75" r="2.3" fill="url(#bean)" />
+  </g>
+</svg>

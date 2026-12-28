@@ -151,3 +151,50 @@ export async function loadStock(sb: any) {
 export async function loadInventoryReport(sb: any) {
   return loadStockRows(sb);
 }
+
+export type InventoryMovementLogRow = {
+  id: string;
+  productId: string;
+  productCode: string;
+  productName: string;
+  movementType: 'opening' | 'manual_adjustment';
+  quantityDelta: number;
+  formattedQuantity: { main: string; detail: string };
+  note: string;
+  recordedBy: string;
+  createdAt: string;
+};
+
+export async function loadRecentInventoryMovements(sb: any, limit = 30): Promise<InventoryMovementLogRow[]> {
+  const { data, error } = await sb
+    .from('inventory_movements')
+    .select('id,product_id,movement_type,quantity_delta,note,created_at,products(code,name),profiles(display_name)')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(error.message);
+
+  return (data ?? []).map((row: any) => {
+    const productRel = Array.isArray(row.products) ? row.products[0] : row.products;
+    const profileRel = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+    const code = String(productRel?.code ?? '');
+    const delta = Number(row.quantity_delta ?? 0);
+    const movementType = row.movement_type === 'opening' ? 'opening' : 'manual_adjustment';
+    const absFormatted = formatStockQuantity(code, Math.abs(delta));
+    const prefix = movementType === 'opening' ? '' : delta > 0 ? '+' : delta < 0 ? '−' : '';
+    return {
+      id: String(row.id),
+      productId: String(row.product_id),
+      productCode: code,
+      productName: String(productRel?.name ?? 'Item'),
+      movementType,
+      quantityDelta: delta,
+      formattedQuantity: {
+        main: `${prefix}${absFormatted.main}`,
+        detail: absFormatted.detail ? `${prefix}${absFormatted.detail}` : '',
+      },
+      note: String(row.note ?? '').trim(),
+      recordedBy: String(profileRel?.display_name ?? 'Admin'),
+      createdAt: String(row.created_at),
+    };
+  });
+}
