@@ -160,6 +160,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); curso
   color: var(--accent-contrast); font: 700 .56rem var(--mono); letter-spacing: .05em;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), var(--shadow-sm);
 }
+.brand-mark svg { width: 20px; height: 20px; display: block; }
 .main-nav {
   display: flex; align-items: center; gap: 4px; min-width: 0;
   padding: 4px; border: 1px solid var(--line); border-radius: 11px;
@@ -1365,4 +1366,316 @@ body:has(.app-shell) main.card { max-width: 400px; margin: 12vh auto 0; }
   .inventory-submit { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
   .inventory-submit .check-line { white-space: normal; }
   .inventory-submit .btn { width: 100%; }
+}
+
+/* Dashboard Financial Outlook */
+.forecast-panel { min-height: 0; }
+.forecast-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.forecast-horizons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+.forecast-horizon-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--lift);
+}
+.forecast-horizon-card h3 {
+  margin: 0;
+  font-size: .88rem;
+  font-weight: 700;
+  letter-spacing: -.015em;
+  color: var(--text);
+}
+.forecast-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.forecast-metric {
+  display: grid;
+  gap: 4px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--glass-solid);
+}
+.forecast-metric span {
+  color: var(--dim);
+  font-size: .64rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.forecast-metric strong {
+  color: var(--text);
+  font: 700 .96rem var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.forecast-metric strong.forecast-positive { color: var(--accent); }
+.forecast-metric strong.forecast-negative { color: var(--critical); }
+.forecast-metric small {
+  color: var(--mid);
+  font-size: .65rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+/* Ledger workflow tools: quick filters, Pay Full, Undo */
+.ledger-unsaved-bar-actions { display: inline-flex; align-items: center; gap: 7px; }
+.ledger-shortcut-hint { color: var(--mid); font-weight: 500; margin-left: 4px; }
+.ledger-quick-filters { flex-wrap: wrap; }
+.ledger-payment-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ledger-payment-label-row > span {
+  color: var(--dim);
+  font-size: .62rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.ledger-pay-full-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 21px;
+  padding: 2px 7px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+  font: 700 .58rem var(--mono);
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ledger-pay-full-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.ledger-table-payment-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ledger-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+}
+.ledger-table-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ledger-table-undo {
+  min-height: 32px;
+  padding: 5px 9px;
+  font-size: .68rem;
+}
+
+/* Inventory filters & movement history */
+.inventory-report-heading { flex-wrap: wrap; gap: 12px; }
+.inventory-toolbar-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.inventory-search-input {
+  width: 190px;
+  min-height: 36px;
+  padding: 6px 11px;
+  font-size: .8rem;
+}
+.inventory-quick-adjust-btn {
+  min-height: 29px;
+  padding: 4px 10px;
+  font-size: .68rem;
+}
+.movement-positive strong { color: var(--success); }
+.movement-negative strong { color: var(--critical); }
+.movement-note-cell {
+  max-width: 280px;
+  white-space: normal !important;
+  color: var(--mid);
+  font-size: .77rem;
+}
+
+/* Balances Report & Totals */
+.reports-card { padding: 18px; }
+.reports-search { width: min(100%, 260px); }
+.reports-search .inp { min-height: 36px; padding: 6px 11px; font-size: .82rem; }
+.reports-table .num-col {
+  text-align: right !important;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.reports-totals-row td {
+  border-top: 2px solid var(--glass-edge);
+  border-bottom: 0 !important;
+  background: var(--table-head);
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* Interactive Audit Log Explorer */
+.audit-card { padding: 18px; }
+.audit-category-pills { flex-wrap: wrap; }
+.audit-search { width: min(100%, 280px); }
+.audit-search .inp { min-height: 36px; padding: 6px 11px; font-size: .82rem; }
+.audit-event-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.audit-entity-type {
+  text-transform: capitalize;
+  color: var(--mid);
+  font-size: .78rem;
+}
+.audit-entity-id {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--lift);
+  color: var(--dim);
+  font: 600 .67rem var(--mono);
+}
+.audit-action-col { text-align: right !important; }
+.audit-row-expanded { background: var(--accent-wash); }
+.audit-details-row td {
+  padding: 14px 16px !important;
+  background: var(--lift);
+  white-space: normal !important;
+}
+.audit-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.audit-diff-pane {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--glass-solid);
+}
+.audit-kv-list { margin: 0; display: grid; gap: 5px; }
+.audit-kv-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--line);
+  font-size: .75rem;
+}
+.audit-kv-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.audit-kv-row dt { color: var(--mid); text-transform: capitalize; font-weight: 600; }
+.audit-kv-row dd {
+  margin: 0;
+  color: var(--text);
+  font: 600 .74rem var(--mono);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.audit-json-pre {
+  margin: 0;
+  color: var(--text);
+  font: .72rem var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.audit-cat-inventory, .audit-cat-expenses {
+  border-color: color-mix(in srgb, var(--attention) 45%, transparent);
+  background: var(--attention-wash);
+  color: var(--attention);
+}
+.audit-cat-backup {
+  border-color: color-mix(in srgb, var(--critical) 45%, transparent);
+  background: var(--critical-wash);
+  color: var(--critical);
+}
+.audit-cat-settings, .audit-cat-periods {
+  border-color: color-mix(in srgb, var(--opening-balance) 45%, transparent);
+  background: color-mix(in srgb, var(--opening-balance) 11%, transparent);
+  color: var(--opening-balance);
+}
+.audit-cat-ledger, .audit-cat-customers {
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+  background: var(--success-wash);
+  color: var(--success);
+}
+
+@media (max-width: 900px) {
+  .forecast-horizons { grid-template-columns: minmax(0, 1fr); }
+  .audit-diff-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .forecast-metrics-grid { grid-template-columns: minmax(0, 1fr); }
+  .inventory-search-input, .reports-search, .audit-search { width: 100%; }
+  .ledger-row-actions { width: 100%; display: flex; }
+  .ledger-row-actions .btn { flex: 1; }
+  .ledger-shortcut-hint { display: none; }
+}
+
+@media print {
+  :root {
+    color-scheme: light !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 12px !important;
+  }
+  .topbar, .app-footer, .no-print, .ledger-bottom-scroll, .ledger-sticky-header {
+    display: none !important;
+  }
+  .main-content {
+    width: 100% !important;
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .page-stack {
+    animation: none !important;
+    gap: 12px !important;
+  }
+  .card, .table-scroll, .ledger-stats > div {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border-color: #cccccc !important;
+  }
+  .reports-card {
+    padding: 0 !important;
+    border: 0 !important;
+  }
+  .table-scroll {
+    overflow: visible !important;
+  }
+  .t th {
+    position: static !important;
+    background: #f2f2f2 !important;
+    color: #111111 !important;
+  }
+  .t tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }

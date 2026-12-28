@@ -1,12 +1,13 @@
 import { signIn } from '@/features/auth/actions';
 import SubmitButton from '@/components/SubmitButton';
+import BrandMark from '@/components/BrandMark';
 
 export default async function Login({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
   return (
     <main className="login-shell">
       <section className="login-card card">
-        <div className="login-brand"><span className="brand-mark">SOY</span><div><p className="eyebrow">SOYA SYSTEM</p><strong>Manager</strong></div></div>
+        <div className="login-brand"><BrandMark /><div><p className="eyebrow">SOYA SYSTEM</p><strong>Manager</strong></div></div>
         <h1>Sign in</h1>
         <p className="muted-copy">Use your assigned account to open the shared ledger.</p>
         <form action={signIn} className="grid gap-3">

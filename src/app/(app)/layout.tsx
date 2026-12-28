@@ -3,6 +3,7 @@ import { requireUser } from '@/lib/auth';
 import { signOut } from '@/features/auth/actions';
 import SubmitButton from '@/components/SubmitButton';
 import MainNavigation from '@/components/MainNavigation';
+import BrandMark from '@/components/BrandMark';
 
 const links: [string, string, boolean][] = [
   ['/dashboard', 'Dashboard', false], ['/ledger', 'Ledger', false], ['/customers', 'Customers', false], ['/inventory', 'Inventory', false],
@@ -15,7 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="app-shell">
       <header className="topbar">
         <Link href="/dashboard" className="brand-lockup" aria-label="Soya System Manager home">
-          <span className="brand-mark">SOY</span><span><strong>Soya System</strong><small>Manager</small></span>
+          <BrandMark /><span><strong>Soya System</strong><small>Manager</small></span>
         </Link>
         <MainNavigation links={links.filter(([, , a]) => admin || !a).map(([href, label]) => ({ href, label }))} />
         <div className="account-area">

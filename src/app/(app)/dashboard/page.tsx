@@ -1,13 +1,60 @@
 import { requireUser } from '@/lib/auth';
 import { peso } from '@/lib/format';
 import { dashboardSoyaSummary, loadDashboardAnalytics, loadDashboardSummary } from '@/features/dashboard/data';
+import ExpenseManager from '@/features/dashboard/ExpenseManager';
+import type { ForecastHorizon, ForecastRange } from '@/features/dashboard/forecast';
 import type { CSSProperties } from 'react';
 
+const manilaIsoDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Manila',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function formatRange(range: ForecastRange) {
+  return `${peso(range.low)} – ${peso(range.high)}`;
+}
+
+function ForecastHorizonCard({ title, horizon }: { title: string; horizon: ForecastHorizon }) {
+  const profitNegative = horizon.profit !== null && horizon.profit.estimate < 0;
+  return (
+    <div className="forecast-horizon-card">
+      <h3>{title}</h3>
+      <div className="forecast-metrics-grid">
+        <div className="forecast-metric">
+          <span>Projected sales</span>
+          <strong>{peso(horizon.sales.estimate)}</strong>
+          <small>Range {formatRange(horizon.sales)}</small>
+        </div>
+        <div className="forecast-metric">
+          <span>Projected collections</span>
+          <strong className="forecast-positive">{peso(horizon.collections.estimate)}</strong>
+          <small>Range {formatRange(horizon.collections)}</small>
+        </div>
+        <div className="forecast-metric">
+          <span>Projected expenses</span>
+          <strong>{horizon.expenses ? peso(horizon.expenses.estimate) : '—'}</strong>
+          <small>{horizon.expenses ? `Range ${formatRange(horizon.expenses)}` : 'Mark period expenses complete to project'}</small>
+        </div>
+        <div className="forecast-metric">
+          <span>Estimated net profit</span>
+          <strong className={horizon.profit ? (profitNegative ? 'forecast-negative' : 'forecast-positive') : ''}>
+            {horizon.profit ? peso(horizon.profit.estimate) : '—'}
+          </strong>
+          <small>{horizon.profit ? `Range ${formatRange(horizon.profit)}` : 'Requires reviewed expense history'}</small>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default async function Dashboard() {
-  const { sb } = await requireUser();
+  const { sb, profile } = await requireUser();
+  const isAdmin = profile.role !== 'staff';
   const [summary, analytics] = await Promise.all([
     loadDashboardSummary(sb),
-    loadDashboardAnalytics(sb),
+    loadDashboardAnalytics(sb, isAdmin),
   ]);
   const low = summary.low_stock_names ?? [];
   const soyaSummary = dashboardSoyaSummary(summary);
@@ -17,8 +64,11 @@ export default async function Dashboard() {
   );
   const maxProductAmount = Math.max(1, ...analytics.products.map((item) => item.amount));
   const maxCustomerBalance = Math.max(1, ...analytics.topCustomers.map((item) => item.balance));
+  const today = manilaIsoDateFormatter.format(new Date());
+
   const card = (t: string, v: string, tone = 'default') =>
     <article className={`metric-card metric-${tone}`}><span>{t}</span><strong>{v}</strong></article>;
+
   return (
     <div className="page-stack dashboard-page">
       <div className="page-heading">
@@ -106,7 +156,58 @@ export default async function Dashboard() {
             </div>
           ) : <p className="muted-copy">No outstanding customer balances.</p>}
         </article>
+
+        <article className="card analytics-panel analytics-trend forecast-panel">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">FINANCIAL OUTLOOK</p>
+              <h2>4-week &amp; 6-week forecast</h2>
+              <p className="muted-copy">Recency-weighted run-rate projection from closed period snapshots and reviewed expenses.</p>
+            </div>
+            {analytics.forecast && (
+              <div className="forecast-badges">
+                <span className="status-pill status-ok">
+                  {analytics.forecast.confidence} · {analytics.forecast.periodsUsed} {analytics.forecast.periodsUsed === 1 ? 'period' : 'periods'}
+                </span>
+                {analytics.forecast.expenseConfidence && (
+                  <span className="status-pill">
+                    {analytics.forecast.expenseConfidence} ({analytics.forecast.expensePeriodsUsed})
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          {analytics.forecast ? (
+            <div className="forecast-horizons">
+              <ForecastHorizonCard title="Next 4 weeks" horizon={analytics.forecast.fourWeeks} />
+              <ForecastHorizonCard title="Next 6 weeks" horizon={analytics.forecast.sixWeeks} />
+            </div>
+          ) : (
+            <p className="muted-copy">Close at least one period to unlock 4-week and 6-week sales, collection, and profit projections.</p>
+          )}
+        </article>
       </section>
+
+      {isAdmin && (
+        analytics.expenseTrackingReady && analytics.currentPeriodId ? (
+          <ExpenseManager
+            periodId={analytics.currentPeriodId}
+            periodLabel={analytics.currentPeriodLabel}
+            expenses={analytics.expenseEntries}
+            total={analytics.currentPeriodExpenseTotal}
+            today={today}
+            reviewedAt={analytics.currentExpensesReviewedAt}
+          />
+        ) : !analytics.expenseTrackingReady ? (
+          <section className="card">
+            <p className="eyebrow">COSTS &amp; PROFIT</p>
+            <h2>Expense tracking database migration pending</h2>
+            <p className="muted-copy">
+              Apply <code>supabase/migrations/0017_business_expenses.sql</code> in your Supabase SQL Editor to record open-period expenses and include net profit in the forecast.
+            </p>
+          </section>
+        ) : null
+      )}
     </div>
   );
 }

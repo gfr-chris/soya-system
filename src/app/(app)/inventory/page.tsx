@@ -1,17 +1,19 @@
 import { requireUser } from '@/lib/auth';
-import { loadInventoryReport, formatStockQuantity, formatReorderPoint } from '@/features/inventory/data';
+import { formatPhilippineDateTime } from '@/lib/format';
+import { loadInventoryReport, loadRecentInventoryMovements } from '@/features/inventory/data';
 import { recordStock } from '@/features/admin/actions';
+import InventorySummaryCard from '@/features/inventory/InventorySummaryCard';
 import StockAdjustmentForm from '@/features/inventory/StockAdjustmentForm';
-
-const dateLabel = (value: string | null) => value
-  ? new Intl.DateTimeFormat('en-PH', { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(value))
-  : '—';
 
 export default async function Inventory() {
   const { sb, profile } = await requireUser();
-  const stock = await loadInventoryReport(sb);
-  const restockCount = stock.filter((item: any) => item.status === 'low' || item.status === 'out').length;
-  const uncountedCount = stock.filter((item: any) => item.count === null).length;
+  const isAdmin = profile.role !== 'staff';
+  const [stock, movements] = await Promise.all([
+    loadInventoryReport(sb),
+    loadRecentInventoryMovements(sb, 25),
+  ]);
+  const restockCount = stock.filter((item) => item.count !== null && (item.status === 'low' || item.status === 'out')).length;
+  const uncountedCount = stock.filter((item) => item.count === null).length;
 
   return (
     <div className="page-stack inventory-page">
@@ -31,39 +33,69 @@ export default async function Inventory() {
         <article className="inventory-stat"><span>Awaiting count</span><strong>{uncountedCount}</strong><small>Opening count not recorded</small></article>
       </section>
 
-      <section className="card inventory-report" aria-label="Inventory statistics">
+      <InventorySummaryCard stock={stock} canAdjust={isAdmin} />
+
+      {isAdmin && <StockAdjustmentForm stock={stock} action={recordStock} />}
+
+      <section className="card inventory-report" aria-label="Recent stock movements">
         <div className="inventory-report-heading">
-          <div><h2>Stock summary</h2><p className="muted-copy">Usage reflects the most recently closed period.</p></div>
+          <div>
+            <p className="eyebrow">ACTIVITY LOG</p>
+            <h2>Recent stock movements</h2>
+            <p className="muted-copy">Latest 25 opening counts and manual stock adjustments.</p>
+          </div>
         </div>
         <div className="table-scroll">
           <table className="t inventory-table">
-            <thead><tr>
-              <th>Item</th><th>On hand</th><th>Used last period</th><th>Reorder point</th><th>Status</th><th>Updated</th>
-            </tr></thead>
-            <tbody>{stock.map((item: any) => {
-              const onHand = formatStockQuantity(item.code, item.count);
-              const used = formatStockQuantity(item.code, item.usedLastPeriod);
-              const status = item.count === null
-                ? { label: 'Not counted', className: 'status-not-counted' }
-                : item.status === 'out'
-                  ? { label: 'Out of stock', className: 'status-out' }
-                  : item.status === 'low'
-                    ? { label: 'Low stock', className: 'status-low' }
-                    : { label: 'In stock', className: 'status-ok' };
-              return <tr key={item.id}>
-                <td><strong>{item.name}</strong></td>
-                <td><div className="inventory-quantity"><strong>{onHand.main}</strong>{onHand.detail && <small>{onHand.detail}</small>}</div></td>
-                <td><div className="inventory-quantity"><strong>{used.main}</strong>{used.detail && <small>{used.detail}</small>}</div></td>
-                <td>{formatReorderPoint(item.code, item.reorder_threshold)}</td>
-                <td><span className={`status-pill ${status.className}`}>{status.label}</span></td>
-                <td className="inventory-date">{dateLabel(item.last)}</td>
-              </tr>;
-            })}</tbody>
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Item</th>
+                <th>Type</th>
+                <th>Quantity</th>
+                <th>Note</th>
+                <th>Recorded by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {movements.map((entry) => {
+                const isOpening = entry.movementType === 'opening';
+                const deltaTone = isOpening
+                  ? ''
+                  : entry.quantityDelta > 0
+                    ? 'movement-positive'
+                    : entry.quantityDelta < 0
+                      ? 'movement-negative'
+                      : '';
+                return (
+                  <tr key={entry.id}>
+                    <td className="inventory-date">{formatPhilippineDateTime(entry.createdAt)}</td>
+                    <td><strong>{entry.productName}</strong></td>
+                    <td>
+                      <span className={`status-pill ${isOpening ? 'status-ok' : ''}`}>
+                        {isOpening ? 'Opening count' : 'Adjustment'}
+                      </span>
+                    </td>
+                    <td>
+                      <div className={`inventory-quantity ${deltaTone}`}>
+                        <strong>{entry.formattedQuantity.main}</strong>
+                        {entry.formattedQuantity.detail && <small>{entry.formattedQuantity.detail}</small>}
+                      </div>
+                    </td>
+                    <td className="movement-note-cell">{entry.note || '—'}</td>
+                    <td>{entry.recordedBy}</td>
+                  </tr>
+                );
+              })}
+              {movements.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="empty-state">No stock counts or adjustments have been recorded yet.</td>
+                </tr>
+              )}
+            </tbody>
           </table>
         </div>
       </section>
-
-      {profile.role !== 'staff' && <StockAdjustmentForm stock={stock} action={recordStock} />}
     </div>
   );
 }
