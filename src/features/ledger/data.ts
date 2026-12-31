@@ -1,3 +1,5 @@
+import { isLedgerProductCode } from '@/lib/domain/ledger';
+
 export type LedgerRow = {
   accountId: string;
   customerId: string;
@@ -34,7 +36,7 @@ async function queryOpenLedger(sb: any): Promise<LoadedLedger> {
         price: i.unit_price_snapshot === null ? null : Number(i.unit_price_snapshot) }])),
     }))
     .sort((a: LedgerRow, b: LedgerRow) => a.name.localeCompare(b.name));
-  return { period, products: products ?? [], rows };
+  return { period, products: (products ?? []).filter((p: any) => isLedgerProductCode(p.code)), rows };
 }
 
 export async function loadLedger(sb: any): Promise<LoadedLedger> {
@@ -82,5 +84,5 @@ export async function loadHistoricalLedger(sb: any, periodId: string) {
       };
     })
     .sort((a: LedgerRow, b: LedgerRow) => a.name.localeCompare(b.name));
-  return { period, products: products ?? [], rows };
+  return { period, products: (products ?? []).filter((p: any) => isLedgerProductCode(p.code)), rows };
 }

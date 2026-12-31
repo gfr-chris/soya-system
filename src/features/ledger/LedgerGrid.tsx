@@ -13,7 +13,13 @@ import {
 } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  adjustBalde, computeAccount, lineAmount, parseBaldeOrderInput,
+  canReduceBalde,
+  computeAccount,
+  isLedgerProductCode,
+  isValidBaldeInitialOrder,
+  lineAmount,
+  parseBaldeOrderInput,
+  stepBaldeAdjustment,
 } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { toCsv } from '@/lib/csv';
@@ -34,7 +40,6 @@ type D = {
   chargeBaseRow?: LedgerRow;
   chargeBaseProducts?: P[];
 };
-type Formula = { multiplier: number; adder: number };
 type LedgerView = 'cards' | 'table';
 type LedgerDensity = 'comfortable' | 'compact';
 type QuickFilter = 'all' | 'due' | 'ordered' | 'dirty';
@@ -76,11 +81,13 @@ function getMarkedChange(row: LedgerRow, draft: D | undefined, isHistorical: boo
 
 function getBaldeAdjustment(row: LedgerRow, draft: D | undefined, baldeProduct: P | undefined): number {
   if (!baldeProduct) return 0;
-  return (row.items[baldeProduct.id]?.adjustment ?? 0) + (draft?.baldeAdjustment ?? 0);
+  return Math.round(((row.items[baldeProduct.id]?.adjustment ?? 0) + (draft?.baldeAdjustment ?? 0)) * 4) / 4;
 }
 
 function getBaldeQuantity(row: LedgerRow, draft: D | undefined, baldeProduct: P | undefined): number {
-  return baldeProduct ? getProductVal(row, draft, baldeProduct) + getBaldeAdjustment(row, draft, baldeProduct) : 0;
+  return baldeProduct
+    ? Math.round((getProductVal(row, draft, baldeProduct) + getBaldeAdjustment(row, draft, baldeProduct)) * 4) / 4
+    : 0;
 }
 
 function getBaldeOrderInput(row: LedgerRow, draft: D | undefined, baldeProduct: P): string {
@@ -91,9 +98,7 @@ function isBaldeOrderInvalid(row: LedgerRow, draft: D | undefined, baldeProduct:
   const raw = draft?.baldeOrderInput;
   if (raw === undefined || !baldeProduct) return false;
   const next = parseBaldeOrderInput(raw);
-  if (next === null) return true;
-  const savedAdjustment = row.items[baldeProduct.id]?.adjustment ?? 0;
-  return next + savedAdjustment < 0 || next + getBaldeAdjustment(row, draft, baldeProduct) < 0;
+  return !isValidBaldeInitialOrder(next, getBaldeAdjustment(row, draft, baldeProduct));
 }
 
 function calculateRowCharges(row: LedgerRow, products: P[], draft?: D): number {
@@ -207,7 +212,7 @@ function BaldeStepButtons({
         className="balde-step-decrease"
         aria-label={`Decrease distributed Balde order for ${row.name}`}
         title="Reduce the current order by 0.25; the initial order stays unchanged"
-        disabled={pending || invalidOrder || distributed < 0.25}
+        disabled={pending || invalidOrder || !canReduceBalde(distributed)}
         onClick={() => onStepBalde(row, -0.25)}
       >−</button>
       <button
@@ -639,10 +644,9 @@ const LedgerCustomerTableRow = memo(function LedgerCustomerTableRow({
   );
 });
 
-export default function LedgerGrid({ products, rows, formula, mode = 'current', periodId, periodLabel = 'ledger', showFormula = true }: {
+export default function LedgerGrid({ products: rawProducts, rows, mode = 'current', periodId, periodLabel = 'ledger', showFormula = true }: {
   products: P[];
   rows: LedgerRow[];
-  formula: Formula;
   mode?: 'current' | 'historical';
   periodId?: string;
   periodLabel?: string;
@@ -690,6 +694,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const dirtyCount = Object.keys(d).length;
   const dirty = dirtyCount > 0;
 
+  const products = useMemo(() => rawProducts.filter((p) => isLedgerProductCode(p.code)), [rawProducts]);
   const baldeProduct = useMemo(() => products.find((p) => p.code === 'balde'), [products]);
   const otherProducts = useMemo(() => products.filter((p) => p.code !== 'balde'), [products]);
 
@@ -1113,10 +1118,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     if (!bp) return;
     const draft = drafts[r.accountId];
     const next = parseBaldeOrderInput(raw);
-    const savedAdjustment = r.items[bp.id]?.adjustment ?? 0;
-    const canApply = next !== null
-      && next + savedAdjustment >= 0
-      && next + getBaldeAdjustment(r, draft, bp) >= 0;
+    const canApply = isValidBaldeInitialOrder(next, getBaldeAdjustment(r, draft, bp));
     editRow(r, (state) => ({
       ...state,
       baldeOrderInput: raw,
@@ -1132,11 +1134,15 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       return;
     }
     try {
-      adjustBalde(getBaldeQuantity(r, draft, bp), delta);
-      const savedQuantity = r.items[bp.id]?.value ?? 0;
-      const savedAdjustment = r.items[bp.id]?.adjustment ?? 0;
-      adjustBalde(savedQuantity + savedAdjustment + (draft?.baldeAdjustment ?? 0), delta);
-      editRow(r, (state) => ({ ...state, baldeAdjustment: (state.baldeAdjustment ?? 0) + delta }));
+      const { draftAdjustment } = stepBaldeAdjustment(
+        {
+          initialOrder: getProductVal(r, draft, bp),
+          savedAdjustment: r.items[bp.id]?.adjustment ?? 0,
+          draftAdjustment: draft?.baldeAdjustment ?? 0,
+        },
+        delta,
+      );
+      editRow(r, (state) => ({ ...state, baldeAdjustment: draftAdjustment }));
     } catch (error) {
       setMsg(error instanceof Error ? error.message : 'Could not update the Balde distribution adjustment.');
     }
@@ -1780,11 +1786,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       {showFormula && <section className="soya-formula-card">
         <div className="soya-formula">
           <span>Total Balde (initial orders, N): <strong>{quantity(totalBalde)}</strong></span>
-          <span className="formula-separator">|</span>
-          <span>
-            Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} =
-            {' '}<strong className="formula-result">{quantity(formula.multiplier * totalBalde + formula.adder)}</strong>
-          </span>
         </div>
         <p className="soya-formula-note">
           Net distribution variance: {baldeVarianceNote}

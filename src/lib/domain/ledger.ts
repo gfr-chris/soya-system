@@ -10,6 +10,10 @@ export type TrackedCode = (typeof TRACKED_CODES)[number];
 export const isStockTracked = (code: string): code is TrackedCode =>
   (TRACKED_CODES as readonly string[]).includes(code);
 
+/** Excludes internal inventory-only stock records (Soya Beans) from customer ledger columns. */
+export const isLedgerProductCode = (code: string): boolean =>
+  code !== 'soya_beans_stock';
+
 export const toCentavos = (pesos: number): number => Math.round(pesos * 100);
 export const toPesos = (centavos: number): number => centavos / 100;
 
@@ -64,6 +68,36 @@ export function adjustBalde(current: number, delta: number): number {
   const next = Math.round((current + delta) * 4) / 4;
   if (next < 0) throw new RangeError('Balde cannot go negative');
   return next;
+}
+
+/** Reduction by 0.25 is allowed while the effective Balde order is above zero. */
+export function canReduceBalde(currentTotal: number): boolean {
+  return Math.round(currentTotal * 4) >= 1;
+}
+
+export function isValidBaldeInitialOrder(
+  initialOrder: number | null,
+  totalAdjustment: number,
+): initialOrder is number {
+  return initialOrder !== null && Math.round((initialOrder + totalAdjustment) * 4) >= 0;
+}
+
+export function stepBaldeAdjustment(
+  input: {
+    initialOrder: number;
+    savedAdjustment?: number;
+    draftAdjustment?: number;
+  },
+  delta: number,
+): { draftAdjustment: number; totalAdjustment: number; totalQuantity: number } {
+  const saved = input.savedAdjustment ?? 0;
+  const draft = input.draftAdjustment ?? 0;
+  const currentAdjustment = Math.round((saved + draft) * 4) / 4;
+  const currentTotal = Math.round((input.initialOrder + currentAdjustment) * 4) / 4;
+  const totalQuantity = adjustBalde(currentTotal, delta);
+  const draftAdjustment = Math.round((draft + delta) * 4) / 4;
+  const totalAdjustment = Math.round((saved + draftAdjustment) * 4) / 4;
+  return { draftAdjustment, totalAdjustment, totalQuantity };
 }
 
 export function parseBaldeOrderInput(raw: string): number | null {

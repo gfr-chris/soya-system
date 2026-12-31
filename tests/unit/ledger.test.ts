@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
-  adjustBalde, carryForward, computeAccount, currentCharges, isStockTracked, lineAmount,
-  parseBaldeOrderInput, stockStatus, summarizeBaldeDistribution,
+  adjustBalde, canReduceBalde, carryForward, computeAccount, currentCharges,
+  isLedgerProductCode, isStockTracked, isValidBaldeInitialOrder, lineAmount,
+  parseBaldeOrderInput, stepBaldeAdjustment, stockStatus, summarizeBaldeDistribution,
 } from '@/lib/domain/ledger';
 
 const acct = (previousBalance: number, charges: number, payment: number, markedAsChange = false) =>
@@ -88,6 +89,31 @@ describe('Balde adjustment', () => {
       { initialOrder: 1.5, adjustment: 0.25 },
     ])).toMatchObject({ initialTotal: 1.5, netAdjustment: 0.25, surplus: 0.25 });
   });
+  it('reduces unsaved and saved Balde orders in 0.25 steps down to 0 without allowing negatives', () => {
+    // Unsaved order (savedQuantity = 0, savedAdjustment = 0, initialOrder = 1)
+    expect(canReduceBalde(1)).toBe(true);
+    const step1 = stepBaldeAdjustment({ initialOrder: 1, savedAdjustment: 0, draftAdjustment: 0 }, -0.25);
+    expect(step1).toEqual({ draftAdjustment: -0.25, totalAdjustment: -0.25, totalQuantity: 0.75 });
+
+    const step2 = stepBaldeAdjustment({ initialOrder: 1, savedAdjustment: 0, draftAdjustment: step1.draftAdjustment }, -0.5);
+    expect(step2).toEqual({ draftAdjustment: -0.75, totalAdjustment: -0.75, totalQuantity: 0.25 });
+    expect(canReduceBalde(step2.totalQuantity)).toBe(true);
+
+    const step3 = stepBaldeAdjustment({ initialOrder: 1, savedAdjustment: 0, draftAdjustment: step2.draftAdjustment }, -0.25);
+    expect(step3).toEqual({ draftAdjustment: -1, totalAdjustment: -1, totalQuantity: 0 });
+
+    // Hitting 0 disables and rejects further reduction
+    expect(canReduceBalde(step3.totalQuantity)).toBe(false);
+    expect(() => stepBaldeAdjustment(
+      { initialOrder: 1, savedAdjustment: 0, draftAdjustment: step3.draftAdjustment },
+      -0.25,
+    )).toThrow('Balde cannot go negative');
+  });
+  it('validates initial order edits against the combined saved and draft Balde adjustment', () => {
+    expect(isValidBaldeInitialOrder(0.5, -0.5)).toBe(true);
+    expect(isValidBaldeInitialOrder(0.25, -0.5)).toBe(false);
+    expect(isValidBaldeInitialOrder(null, 0)).toBe(false);
+  });
 });
 
 describe('inventory tracking', () => {
@@ -104,6 +130,11 @@ describe('inventory tracking', () => {
     expect(stockStatus('sugar', 50, 10)).toBe('ok');
     expect(stockStatus('sugar', 10, 10)).toBe('low');
     expect(stockStatus('sugar', 0, 10)).toBe('out');
+  });
+  it('excludes internal soya_beans_stock from customer ledger product columns', () => {
+    expect(isLedgerProductCode('soya_beans_stock')).toBe(false);
+    ['balde', 'cup_3oz', 'sago', 'sugar', 'bottle', 'bottle_soya', 'tabo']
+      .forEach((code) => expect(isLedgerProductCode(code)).toBe(true));
   });
 });
 
