@@ -23,11 +23,59 @@ import {
 } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { toCsv } from '@/lib/csv';
-import { saveEntries, saveHistoricalEntries } from './actions';
 import type { LedgerRow } from './data';
 import { moveCustomerInOrder, orderLedgerRows, type LedgerSortMode } from './order';
 
-type P = { id: string; code: string; name: string; pricing_mode: 'unit_price' | 'manual_amount'; current_price: number | null };
+type P = {
+  id: string;
+  code: string;
+  name: string;
+  pricing_mode: 'unit_price' | 'manual_amount';
+  current_price: number | null;
+  active?: boolean;
+};
+
+type CurrentLedgerSaveEntry = {
+  accountId: string;
+  values: Record<string, number>;
+  payment: number;
+  markChange: boolean;
+  openingBalance?: number;
+  baldeAdjustment?: number;
+};
+
+type HistoricalLedgerSaveEntry = {
+  accountId: string;
+  values: Record<string, number>;
+  openingBalance?: number;
+  paymentTotal?: number;
+  markChange: boolean;
+  baldeAdjustment?: number;
+};
+
+async function postLedgerSave(
+  payload:
+    | { mode: 'current'; entries: CurrentLedgerSaveEntry[] }
+    | { mode: 'historical'; periodId: string; entries: HistoricalLedgerSaveEntry[] },
+): Promise<{ error?: string }> {
+  try {
+    const response = await fetch('/api/ledger', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (response.redirected || !response.headers.get('content-type')?.includes('application/json')) {
+      return { error: 'Your session has expired. Sign in again to save your ledger changes.' };
+    }
+    const data = await response.json() as { error?: string };
+    if (!response.ok || data.error) {
+      return { error: data.error ?? `Could not save ledger entries (HTTP ${response.status})` };
+    }
+    return {};
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Network error while saving ledger entries' };
+  }
+}
 type D = {
   vals: Record<string, number>;
   payment: number;
@@ -920,10 +968,9 @@ export default function LedgerGrid({ products: rawProducts, rows, mode = 'curren
       const tableRect = sourceTable.getBoundingClientRect();
       const scrollRect = tableScroll.getBoundingClientRect();
       const topbarBottom = document.querySelector<HTMLElement>('.topbar')?.getBoundingClientRect().bottom ?? 0;
-      const saveBarBottom = document.querySelector<HTMLElement>('.ledger-unsaved-bar')?.getBoundingClientRect().bottom ?? 0;
-      const stickyTop = Math.max(topbarBottom, saveBarBottom);
+      const stickyTop = Math.max(topbarBottom, 0);
       const headerHeight = sourceRect.height;
-      const isPastHeader = sourceRect.bottom <= stickyTop;
+      const isPastHeader = sourceRect.top < stickyTop;
       const isTableStillVisible = tableRect.bottom > stickyTop + headerHeight;
       const stickyTable = stickyInner.querySelector('table');
       if (stickyTable) stickyTable.style.transform = `translateX(${-tableScroll.scrollLeft}px)`;
@@ -992,11 +1039,14 @@ export default function LedgerGrid({ products: rawProducts, rows, mode = 'curren
       schedulePositionStickyHeader();
     };
 
+    const pageStack = tableScroll.closest<HTMLElement>('.page-stack');
+    const postEnterTimer = window.setTimeout(updateScrollWidth, 260);
     syncStickyPositionRef.current = schedulePositionStickyHeader;
     updateScrollWidth();
     tableScroll.addEventListener('scroll', syncBottomFromTable, { passive: true });
     bottomScroll?.addEventListener('scroll', syncTableFromBottom, { passive: true });
     stickyHeader?.addEventListener('click', onStickyHeaderClick);
+    pageStack?.addEventListener('animationend', updateScrollWidth);
     window.addEventListener('resize', updateScrollWidth);
     window.addEventListener('scroll', schedulePositionStickyHeader, { passive: true });
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateScrollWidth);
@@ -1005,10 +1055,12 @@ export default function LedgerGrid({ products: rawProducts, rows, mode = 'curren
     if (table) resizeObserver?.observe(table);
 
     return () => {
+      window.clearTimeout(postEnterTimer);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       tableScroll.removeEventListener('scroll', syncBottomFromTable);
       bottomScroll?.removeEventListener('scroll', syncTableFromBottom);
       stickyHeader?.removeEventListener('click', onStickyHeaderClick);
+      pageStack?.removeEventListener('animationend', updateScrollWidth);
       window.removeEventListener('resize', updateScrollWidth);
       window.removeEventListener('scroll', schedulePositionStickyHeader);
       resizeObserver?.disconnect();
@@ -1205,6 +1257,7 @@ export default function LedgerGrid({ products: rawProducts, rows, mode = 'curren
         event.preventDefault();
         nextInput.focus();
         nextInput.select();
+        nextInput.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         // Prevent accidental value stepping when already at the top/bottom row
         event.preventDefault();
@@ -1223,6 +1276,7 @@ export default function LedgerGrid({ products: rawProducts, rows, mode = 'curren
         event.preventDefault();
         nextInput.focus();
         nextInput.select();
+        nextInput.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }
     }
   }, []);
@@ -1242,40 +1296,48 @@ export default function LedgerGrid({ products: rawProducts, rows, mode = 'curren
       try {
         const res = hist
           ? pid
-            ? await saveHistoricalEntries(pid, [{
+            ? await postLedgerSave({
+              mode: 'historical',
+              periodId: pid,
+              entries: [{
+                accountId: r.accountId,
+                values: {
+                  ...x.vals,
+                  ...(x.baldeAdjustment && bp ? { [bp.id]: getProductVal(r, x, bp) } : {}),
+                },
+                ...(x.baldeAdjustment ? { baldeAdjustment: x.baldeAdjustment } : {}),
+                markChange: getMarkedChange(r, x, true),
+                ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
+                ...(paymentTotalDraft(r, x) !== undefined ? { paymentTotal: paymentTotalDraft(r, x) } : {}),
+              }],
+            })
+            : { error: 'The historical period is missing. Reload the page before saving.' }
+          : await postLedgerSave({
+            mode: 'current',
+            entries: [{
               accountId: r.accountId,
               values: {
                 ...x.vals,
                 ...(x.baldeAdjustment && bp ? { [bp.id]: getProductVal(r, x, bp) } : {}),
               },
               ...(x.baldeAdjustment ? { baldeAdjustment: x.baldeAdjustment } : {}),
-              markChange: getMarkedChange(r, x, true),
+              payment: x.payment,
+              markChange: x.mark,
               ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
-              ...(paymentTotalDraft(r, x) !== undefined ? { paymentTotal: paymentTotalDraft(r, x) } : {}),
-            }])
-            : { error: 'The historical period is missing. Reload the page before saving.' }
-          : await saveEntries([{
-            accountId: r.accountId,
-            values: {
-              ...x.vals,
-              ...(x.baldeAdjustment && bp ? { [bp.id]: getProductVal(r, x, bp) } : {}),
-            },
-            ...(x.baldeAdjustment ? { baldeAdjustment: x.baldeAdjustment } : {}),
-            payment: x.payment,
-            markChange: x.mark,
-            ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
-          }]);
+            }],
+          });
         if (res.error) return setMsg(res.error);
         setMsg(`Saved ${r.name} at ${new Date().toLocaleTimeString()}`);
         setD((s) => { const n = { ...s }; delete n[r.accountId]; return n; });
         setSavedAccountId(r.accountId);
+        router.refresh();
       } catch (error) {
         setMsg(error instanceof Error ? error.message : 'Could not save ledger entry');
       } finally {
         setBusyAction(null);
       }
     });
-  }, []);
+  }, [router]);
 
   const saveAll = (onSaved?: () => void) => {
     const failSave = (message: string) => {
@@ -1339,8 +1401,8 @@ export default function LedgerGrid({ products: rawProducts, rows, mode = 'curren
           };
         });
         const result = isHistorical && historicalPeriodId
-          ? await saveHistoricalEntries(historicalPeriodId, historicalEntries)
-          : await saveEntries(currentEntries);
+          ? await postLedgerSave({ mode: 'historical', periodId: historicalPeriodId, entries: historicalEntries })
+          : await postLedgerSave({ mode: 'current', entries: currentEntries });
         if (result.error) return failSave(result.error);
         setD((current) => {
           const next = { ...current };
@@ -1348,7 +1410,8 @@ export default function LedgerGrid({ products: rawProducts, rows, mode = 'curren
           return next;
         });
         setMsg(`Saved ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`);
-        onSaved?.();
+        if (onSaved) onSaved();
+        else router.refresh();
       } catch (error) {
         failSave(error instanceof Error ? error.message : 'Could not save ledger entries');
       } finally {
@@ -1440,9 +1503,14 @@ export default function LedgerGrid({ products: rawProducts, rows, mode = 'curren
         };
         const cleared: D = { ...draft };
         if (fields.orders) {
-          cleared.vals = Object.fromEntries(products.map((product) => [product.id, 0]));
+          cleared.vals = Object.fromEntries(
+            products
+              .filter((product) => product.active !== false || row.items[product.id] !== undefined)
+              .map((product) => [product.id, 0]),
+          );
           if (baldeProduct) {
-            cleared.baldeAdjustment = -(row.items[baldeProduct.id]?.adjustment ?? 0);
+            const savedAdj = row.items[baldeProduct.id]?.adjustment ?? 0;
+            cleared.baldeAdjustment = savedAdj === 0 ? 0 : -savedAdj;
             cleared.baldeOrderInput = '';
           }
           cleared.charge = calculateRowCharges(row, products, cleared);
@@ -1564,8 +1632,8 @@ export default function LedgerGrid({ products: rawProducts, rows, mode = 'curren
   const showOrderControls = sortMode === 'custom' && editingOrder;
 
   return (
-    <div className={`ledger-page ledger-reference${density === 'compact' ? ' is-compact' : ''}`}>
-      {dirty && <div className="ledger-unsaved-bar" style={{ top: `${topbarOffset}px` }} role="region" aria-label="Unsaved ledger changes">
+    <div className={`ledger-page ledger-reference${density === 'compact' ? ' is-compact' : ''}${dirty ? ' has-unsaved-changes' : ''}`}>
+      {dirty && <div className="ledger-unsaved-bar" role="region" aria-label="Unsaved ledger changes">
         <span aria-live="polite">Unsaved changes · {dirtyCount} {dirtyCount === 1 ? 'customer' : 'customers'} <small className="ledger-shortcut-hint">(Ctrl+S)</small></span>
         <div className="ledger-unsaved-bar-actions">
           <button type="button" className="btn sec" disabled={pending} onClick={() => {

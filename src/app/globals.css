@@ -198,7 +198,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); curso
 }
 .app-footer span { color: var(--accent); padding: 0 7px; }
 
-.page-stack { display: grid; gap: 22px; animation: view-enter .22s var(--ease-ui) both; }
+.page-stack { display: grid; gap: 22px; animation: view-enter .22s var(--ease-ui) backwards; }
 .page-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; }
 .page-heading h1 {
   margin: 5px 0 0; font-size: clamp(1.8rem, 3.3vw, 2.3rem);
@@ -255,7 +255,7 @@ button[aria-busy="true"]::before {
 }
 @keyframes view-enter {
   from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes backdrop-enter {
   from { opacity: 0; }
@@ -533,22 +533,28 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   background: var(--glass-solid); box-shadow: var(--surface-highlight), var(--shadow-xs);
 }
 .ledger-reference .save-status { font: 600 .69rem var(--mono); }
+.ledger-page.has-unsaved-changes { padding-bottom: 68px; }
 .ledger-unsaved-bar {
-  position: sticky;
-  z-index: 17;
+  position: fixed;
+  z-index: 45;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 22px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100vw - 28px), 760px);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: 0 0 2px;
-  padding: 9px 14px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 0;
+  padding: 9px 15px;
   border: 1px solid var(--accent-border);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--table-head) 88%, transparent);
-  backdrop-filter: saturate(1.35) blur(14px);
-  -webkit-backdrop-filter: saturate(1.35) blur(14px);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--glass-solid) 95%, var(--table-head));
+  backdrop-filter: saturate(1.35) blur(16px);
+  -webkit-backdrop-filter: saturate(1.35) blur(16px);
   color: var(--text);
-  box-shadow: var(--surface-highlight), var(--shadow-md);
+  box-shadow: var(--surface-highlight), var(--shadow-lg);
   font-size: .77rem;
   font-weight: 650;
 }
@@ -706,12 +712,12 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
 .ledger-sticky-header {
   display: none;
   position: fixed;
-  z-index: 18;
+  z-index: 19;
   overflow: hidden;
   border: 1px solid var(--glass-edge);
-  border-bottom: 0;
+  border-bottom: 1px solid var(--glass-edge);
   background: var(--table-head);
-  box-shadow: var(--shadow-sm);
+  box-shadow: 0 4px 14px -2px var(--shadow);
   pointer-events: auto;
 }
 .ledger-sticky-header.is-visible { display: block; }
@@ -805,7 +811,18 @@ table.t { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 
   background: var(--customer-column);
   color: var(--customer-column-text);
 }
-.ledger-grid-table tbody tr { transition: background-color .14s ease; }
+.ledger-grid-table tbody tr {
+  scroll-margin-top: 185px;
+  scroll-margin-bottom: 96px;
+  transition: background-color .14s ease;
+}
+.ledger-grid-table input,
+.ledger-grid-table button,
+.ledger-customer-card,
+.ledger-customer-card input {
+  scroll-margin-top: 185px;
+  scroll-margin-bottom: 96px;
+}
 .ledger-grid-table tbody tr:hover { background: var(--accent-wash); }
 .ledger-grid-table tbody tr:hover > th:first-child {
   background: color-mix(in srgb, var(--accent-wash) 65%, var(--table-first));
