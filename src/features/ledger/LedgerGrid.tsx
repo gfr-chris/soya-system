@@ -1,8 +1,25 @@
 'use client';
-import { useEffect, useMemo, useRef, useState, useTransition, type DragEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  adjustBalde, computeAccount, lineAmount, parseBaldeOrderInput,
+  canReduceBalde,
+  computeAccount,
+  isLedgerProductCode,
+  isValidBaldeInitialOrder,
+  lineAmount,
+  parseBaldeOrderInput,
+  stepBaldeAdjustment,
 } from '@/lib/domain/ledger';
 import { peso } from '@/lib/format';
 import { toCsv } from '@/lib/csv';
@@ -23,20 +40,66 @@ type D = {
   chargeBaseRow?: LedgerRow;
   chargeBaseProducts?: P[];
 };
-type Formula = { multiplier: number; adder: number };
 type LedgerView = 'cards' | 'table';
 type LedgerDensity = 'comfortable' | 'compact';
+type QuickFilter = 'all' | 'due' | 'ordered' | 'dirty';
 type BusyAction = { kind: 'row'; accountId: string } | { kind: 'all' } | null;
 type ClearStep = 'fields' | 'customers' | null;
 type ClearPreset = 'all' | 'leave_balances' | 'custom';
 type ClearFieldChoices = { orders: boolean; balance: boolean; payment: boolean; change: boolean };
+
 const ledgerPreferencesKey = 'soya-ledger-preferences-v1';
 const emptyBalanceMap: ReadonlyMap<string, number> = new Map();
+const baldeOrderInputError = 'Balde initial order must use 0.25 increments and cannot make the total negative.';
+const quantityFormatter = new Intl.NumberFormat('en-PH', { maximumFractionDigits: 2 });
+
 const labels: Record<string, string> = {
   cup_3oz: '3oz', cup_5oz: '5oz', cup_6oz: '6oz', cup_7oz: '7oz', cup_8oz: '8oz',
   cup_10oz: '10oz', sago: 'Sago', sugar: 'Sugar', bottle: 'Bottle',
   bottle_soya: 'Bot. w/Soya', tabo: 'Tabo',
 };
+
+const money = (amount: number) => peso(Math.round(amount * 100) / 100);
+const quantity = (amount: number) => quantityFormatter.format(amount);
+const inputValue = (amount: number) => amount || '';
+
+function getProductVal(row: LedgerRow, draft: D | undefined, product: P): number {
+  return draft?.vals[product.id] ?? row.items[product.id]?.value ?? 0;
+}
+
+function getOpeningBalance(row: LedgerRow, draft: D | undefined): number {
+  return draft?.opening ?? row.opening;
+}
+
+function getAppliedPayment(row: LedgerRow, draft: D | undefined, isHistorical: boolean): number {
+  return isHistorical ? draft?.paymentTotal ?? row.paid : row.paid + (draft?.payment ?? 0);
+}
+
+function getMarkedChange(row: LedgerRow, draft: D | undefined, isHistorical: boolean): boolean {
+  return isHistorical ? draft?.mark ?? row.markedChange ?? false : draft?.mark ?? false;
+}
+
+function getBaldeAdjustment(row: LedgerRow, draft: D | undefined, baldeProduct: P | undefined): number {
+  if (!baldeProduct) return 0;
+  return Math.round(((row.items[baldeProduct.id]?.adjustment ?? 0) + (draft?.baldeAdjustment ?? 0)) * 4) / 4;
+}
+
+function getBaldeQuantity(row: LedgerRow, draft: D | undefined, baldeProduct: P | undefined): number {
+  return baldeProduct
+    ? Math.round((getProductVal(row, draft, baldeProduct) + getBaldeAdjustment(row, draft, baldeProduct)) * 4) / 4
+    : 0;
+}
+
+function getBaldeOrderInput(row: LedgerRow, draft: D | undefined, baldeProduct: P): string {
+  return draft?.baldeOrderInput ?? String(inputValue(getProductVal(row, draft, baldeProduct)));
+}
+
+function isBaldeOrderInvalid(row: LedgerRow, draft: D | undefined, baldeProduct: P | undefined): boolean {
+  const raw = draft?.baldeOrderInput;
+  if (raw === undefined || !baldeProduct) return false;
+  const next = parseBaldeOrderInput(raw);
+  return !isValidBaldeInitialOrder(next, getBaldeAdjustment(row, draft, baldeProduct));
+}
 
 function calculateRowCharges(row: LedgerRow, products: P[], draft?: D): number {
   const total = products.reduce((sum, product) => {
@@ -57,10 +120,533 @@ function safeFilePart(value: string): string {
   return value.normalize('NFKD').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'ledger';
 }
 
-export default function LedgerGrid({ products, rows, formula, mode = 'current', periodId, periodLabel = 'ledger', showFormula = true }: {
+type SharedRowProps = {
+  row: LedgerRow;
+  draft: D | undefined;
+  charges: number;
+  baldeProduct: P | undefined;
+  isHistorical: boolean;
+  pending: boolean;
+  isSaving: boolean;
+  isSaved: boolean;
+  isDragging: boolean;
+  editingOrder: boolean;
+  showOrderControls: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onUpdateProduct: (row: LedgerRow, product: P, raw: string) => void;
+  onUpdateOpening: (row: LedgerRow, raw: string) => void;
+  onUpdatePayment: (row: LedgerRow, raw: string) => void;
+  onPayFull: (row: LedgerRow, charges: number) => void;
+  onToggleMarkChange: (row: LedgerRow) => void;
+  onUpdateBaldeOrder: (row: LedgerRow, raw: string) => void;
+  onStepBalde: (row: LedgerRow, delta: number) => void;
+  onSaveRow: (row: LedgerRow) => void;
+  onDiscardRow: (row: LedgerRow) => void;
+  onDragStartCustomer: (event: DragEvent<HTMLButtonElement>, customerId: string) => void;
+  onDragEndCustomer: () => void;
+  onDropCustomer: (event: DragEvent<HTMLElement>, targetId: string) => void;
+  onMoveStep: (customerId: string, direction: -1 | 1) => void;
+};
+
+function OrderControls({
+  row,
+  canMoveUp,
+  canMoveDown,
+  onDragStartCustomer,
+  onDragEndCustomer,
+  onMoveStep,
+}: Pick<SharedRowProps, 'row' | 'canMoveUp' | 'canMoveDown' | 'onDragStartCustomer' | 'onDragEndCustomer' | 'onMoveStep'>) {
+  return (
+    <span className="ledger-order-controls">
+      <button
+        type="button"
+        className="ledger-drag-handle"
+        draggable
+        aria-label={`Drag to reorder ${row.name}`}
+        title="Drag to reorder"
+        onDragStart={(event) => onDragStartCustomer(event, row.customerId)}
+        onDragEnd={onDragEndCustomer}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="5" cy="3" r="1" /><circle cx="11" cy="3" r="1" />
+          <circle cx="5" cy="8" r="1" /><circle cx="11" cy="8" r="1" />
+          <circle cx="5" cy="13" r="1" /><circle cx="11" cy="13" r="1" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="ledger-order-step"
+        aria-label={`Move ${row.name} up`}
+        disabled={!canMoveUp}
+        onClick={() => onMoveStep(row.customerId, -1)}
+      >↑</button>
+      <button
+        type="button"
+        className="ledger-order-step"
+        aria-label={`Move ${row.name} down`}
+        disabled={!canMoveDown}
+        onClick={() => onMoveStep(row.customerId, 1)}
+      >↓</button>
+    </span>
+  );
+}
+
+function BaldeStepButtons({
+  row,
+  distributed,
+  invalidOrder,
+  pending,
+  onStepBalde,
+}: {
+  row: LedgerRow;
+  distributed: number;
+  invalidOrder: boolean;
+  pending: boolean;
+  onStepBalde: (row: LedgerRow, delta: number) => void;
+}) {
+  return (
+    <span className="balde-step-buttons">
+      <button
+        type="button"
+        className="balde-step-decrease"
+        aria-label={`Decrease distributed Balde order for ${row.name}`}
+        title="Reduce the current order by 0.25; the initial order stays unchanged"
+        disabled={pending || invalidOrder || !canReduceBalde(distributed)}
+        onClick={() => onStepBalde(row, -0.25)}
+      >−</button>
+      <button
+        type="button"
+        className="balde-step-increase"
+        aria-label={`Increase distributed Balde order for ${row.name}`}
+        title="Increase the current order by 0.25; the initial order stays unchanged"
+        disabled={pending || invalidOrder}
+        onClick={() => onStepBalde(row, 0.25)}
+      >+</button>
+    </span>
+  );
+}
+
+const LedgerCustomerCard = memo(function LedgerCustomerCard({
+  row,
+  draft,
+  charges,
+  baldeProduct,
+  otherProducts,
+  isHistorical,
+  pending,
+  isSaving,
+  isSaved,
+  isDragging,
+  editingOrder,
+  showOrderControls,
+  canMoveUp,
+  canMoveDown,
+  onUpdateProduct,
+  onUpdateOpening,
+  onUpdatePayment,
+  onPayFull,
+  onToggleMarkChange,
+  onUpdateBaldeOrder,
+  onStepBalde,
+  onSaveRow,
+  onDiscardRow,
+  onDragStartCustomer,
+  onDragEndCustomer,
+  onDropCustomer,
+  onMoveStep,
+}: SharedRowProps & { otherProducts: P[] }) {
+  const previousBalance = getOpeningBalance(row, draft);
+  const appliedPayment = getAppliedPayment(row, draft, isHistorical);
+  const markedChange = getMarkedChange(row, draft, isHistorical);
+  const account = computeAccount({
+    previousBalance,
+    charges,
+    payment: appliedPayment,
+    markedAsChange: markedChange,
+  });
+  const paymentOverage = isHistorical
+    ? account.potentialOverpayment
+    : Math.max(account.potentialOverpayment - Math.max(row.paid - account.overallBalance, 0), 0);
+  const remainingUnpaid = isHistorical
+    ? account.overallBalance
+    : Math.max(Math.round((account.overallBalance - row.paid) * 100) / 100, 0);
+  const canPayFull = account.newBalance > 0 && remainingUnpaid > 0;
+  const baldeTotal = getBaldeQuantity(row, draft, baldeProduct);
+  const baldeAdjustment = getBaldeAdjustment(row, draft, baldeProduct);
+  const baldeInvalid = isBaldeOrderInvalid(row, draft, baldeProduct);
+  const baldeUnitPrice = baldeProduct
+    ? row.items[baldeProduct.id]?.price ?? baldeProduct.current_price
+    : null;
+
+  return (
+    <article
+      className={`ledger-customer-card${draft ? ' has-draft' : ''}${isDragging ? ' is-dragging' : ''}`}
+      onDragOver={editingOrder ? (event) => event.preventDefault() : undefined}
+      onDrop={editingOrder ? (event) => onDropCustomer(event, row.customerId) : undefined}
+    >
+      <header className="ledger-customer-heading">
+        <div className="ledger-customer-title">
+          {showOrderControls && (
+            <OrderControls
+              row={row}
+              canMoveUp={canMoveUp}
+              canMoveDown={canMoveDown}
+              onDragStartCustomer={onDragStartCustomer}
+              onDragEndCustomer={onDragEndCustomer}
+              onMoveStep={onMoveStep}
+            />
+          )}
+          <h2>{row.name}</h2>
+        </div>
+        <label className="ledger-opening-field">
+          <span>Previous balance</span>
+          <span className="ledger-money-input">
+            <span>₱</span>
+            <input
+              className="inp"
+              type="number"
+              min={0}
+              step={0.01}
+              inputMode="decimal"
+              aria-label={`Previous balance for ${row.name}`}
+              value={inputValue(previousBalance)}
+              disabled={pending}
+              onChange={(event) => onUpdateOpening(row, event.target.value)}
+            />
+          </span>
+        </label>
+      </header>
+      <div className="ledger-product-grid">
+        {baldeProduct && (
+          <div className="ledger-product-field">
+            <span>Balde <small>{money(baldeUnitPrice ?? 0)} / unit</small></span>
+            <span className="balde-input-wrap">
+              <span className="balde-order-caption">Initial order (N)</span>
+              <input
+                className="inp balde-initial-input"
+                type="text"
+                inputMode="decimal"
+                aria-label={`Initial Balde order for ${row.name}`}
+                value={getBaldeOrderInput(row, draft, baldeProduct)}
+                aria-invalid={baldeInvalid || undefined}
+                disabled={pending}
+                onChange={(event) => onUpdateBaldeOrder(row, event.target.value)}
+              />
+              <BaldeStepButtons
+                row={row}
+                distributed={baldeTotal}
+                invalidOrder={baldeInvalid}
+                pending={pending}
+                onStepBalde={onStepBalde}
+              />
+              <div className="balde-adjustment-line">
+                <span className="balde-adjustment-summary">
+                  Adj n: {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)}
+                </span>
+                <span className="balde-adjustment-summary">New order (N+n): {quantity(baldeTotal)}</span>
+              </div>
+            </span>
+          </div>
+        )}
+        {otherProducts.map((product) => (
+          <label className="ledger-product-field" key={product.id}>
+            <span>{labels[product.code] ?? product.name}{product.code === 'sago' && <small>peso amount</small>}</span>
+            <input
+              className="inp"
+              type="number"
+              min={0}
+              inputMode="decimal"
+              step={product.pricing_mode === 'manual_amount' ? 0.01 : 1}
+              aria-label={product.code === 'sago' ? `Sago amount in pesos for ${row.name}` : `${product.name} for ${row.name}`}
+              value={inputValue(getProductVal(row, draft, product))}
+              placeholder="0"
+              disabled={pending}
+              onChange={(event) => onUpdateProduct(row, product, event.target.value)}
+            />
+          </label>
+        ))}
+      </div>
+      <footer className="ledger-customer-summary">
+        <div><span>Current sales</span><strong className="current-total">{money(charges)}</strong></div>
+        <div><span>Overall balance</span><strong>{money(account.overallBalance)}</strong></div>
+        <div className="ledger-payment-field">
+          <div className="ledger-payment-label-row">
+            <span>{isHistorical ? 'Day payment total' : 'Payment'}</span>
+            {canPayFull && (
+              <button
+                type="button"
+                className="ledger-pay-full-btn"
+                disabled={pending}
+                title={`Fill exact balance due (${money(remainingUnpaid)})`}
+                onClick={() => onPayFull(row, charges)}
+              >Pay full</button>
+            )}
+          </div>
+          <input
+            className="inp"
+            type="number"
+            min={0}
+            step={0.01}
+            inputMode="decimal"
+            placeholder="0"
+            aria-label={`Payment for ${row.name}`}
+            value={inputValue(isHistorical ? appliedPayment : draft?.payment ?? 0)}
+            disabled={pending}
+            onChange={(event) => onUpdatePayment(row, event.target.value)}
+          />
+        </div>
+        <div className="ledger-change-field">
+          <span>Change</span>
+          {paymentOverage > 0 && (isHistorical ? appliedPayment > 0 : (draft?.payment ?? 0) > 0)
+            ? (
+              <button
+                type="button"
+                className={`btn${markedChange ? ' marked-change' : ' sec'}`}
+                disabled={pending}
+                onClick={() => onToggleMarkChange(row)}
+              >
+                {markedChange ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}
+              </button>
+            )
+            : account.unclassifiedOverpayment > 0
+              ? <strong>{money(account.unclassifiedOverpayment)} unclassified</strong>
+              : <strong>—</strong>}
+        </div>
+        <div>
+          <span>New balance</span>
+          <strong className={`new-balance${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</strong>
+        </div>
+        <div className="ledger-row-actions ledger-row-save">
+          {draft && (
+            <button
+              type="button"
+              className="btn sec ledger-row-undo"
+              disabled={pending}
+              title={`Discard unsaved changes for ${row.name}`}
+              onClick={() => onDiscardRow(row)}
+            >Undo</button>
+          )}
+          <button
+            type="button"
+            className="btn"
+            disabled={(!draft && !isSaved) || pending}
+            aria-busy={isSaving || undefined}
+            onClick={() => onSaveRow(row)}
+          >
+            {isSaving ? 'Saving…' : isSaved ? 'Saved' : 'Save'}
+          </button>
+        </div>
+      </footer>
+    </article>
+  );
+});
+
+const LedgerCustomerTableRow = memo(function LedgerCustomerTableRow({
+  row,
+  draft,
+  charges,
+  products,
+  baldeProduct,
+  isHistorical,
+  pending,
+  isSaving,
+  isSaved,
+  isDragging,
+  editingOrder,
+  showOrderControls,
+  canMoveUp,
+  canMoveDown,
+  onUpdateProduct,
+  onUpdateOpening,
+  onUpdatePayment,
+  onPayFull,
+  onToggleMarkChange,
+  onUpdateBaldeOrder,
+  onStepBalde,
+  onSaveRow,
+  onDiscardRow,
+  onDragStartCustomer,
+  onDragEndCustomer,
+  onDropCustomer,
+  onMoveStep,
+}: SharedRowProps & { products: P[] }) {
+  const previousBalance = getOpeningBalance(row, draft);
+  const appliedPayment = getAppliedPayment(row, draft, isHistorical);
+  const markedChange = getMarkedChange(row, draft, isHistorical);
+  const account = computeAccount({
+    previousBalance,
+    charges,
+    payment: appliedPayment,
+    markedAsChange: markedChange,
+  });
+  const baldeAdjustment = getBaldeAdjustment(row, draft, baldeProduct);
+  const baldeTotal = getBaldeQuantity(row, draft, baldeProduct);
+  const baldeInvalid = isBaldeOrderInvalid(row, draft, baldeProduct);
+  const paymentOverage = isHistorical
+    ? account.potentialOverpayment
+    : Math.max(account.potentialOverpayment - Math.max(row.paid - account.overallBalance, 0), 0);
+  const remainingUnpaid = isHistorical
+    ? account.overallBalance
+    : Math.max(Math.round((account.overallBalance - row.paid) * 100) / 100, 0);
+  const canPayFull = account.newBalance > 0 && remainingUnpaid > 0;
+
+  return (
+    <tr
+      className={`${draft ? 'has-draft ' : ''}${isDragging ? 'is-dragging' : ''}`.trim() || undefined}
+      onDragOver={editingOrder ? (event) => event.preventDefault() : undefined}
+      onDrop={editingOrder ? (event) => onDropCustomer(event, row.customerId) : undefined}
+    >
+      <th scope="row">
+        <div className="ledger-table-customer">
+          {showOrderControls && (
+            <OrderControls
+              row={row}
+              canMoveUp={canMoveUp}
+              canMoveDown={canMoveDown}
+              onDragStartCustomer={onDragStartCustomer}
+              onDragEndCustomer={onDragEndCustomer}
+              onMoveStep={onMoveStep}
+            />
+          )}
+          <span className="ledger-customer-name">{row.name}</span>
+        </div>
+      </th>
+      {products.map((product) => (
+        <td key={product.id}>
+          {product.code === 'balde'
+            ? (
+              <div className="ledger-balde-table-control">
+                <span className="balde-order-caption" title="Initial Balde order (N)">Initial N</span>
+                <input
+                  className="inp ledger-table-input balde-initial-input"
+                  type="text"
+                  inputMode="decimal"
+                  data-col-key={`product:${product.id}`}
+                  aria-label={`Initial Balde order for ${row.name}`}
+                  value={getBaldeOrderInput(row, draft, product)}
+                  aria-invalid={baldeInvalid || undefined}
+                  onChange={(event) => onUpdateBaldeOrder(row, event.target.value)}
+                  disabled={pending}
+                />
+                <BaldeStepButtons
+                  row={row}
+                  distributed={baldeTotal}
+                  invalidOrder={baldeInvalid}
+                  pending={pending}
+                  onStepBalde={onStepBalde}
+                />
+                <div className="balde-adjustment-line">
+                  <span className="balde-adjustment-summary">
+                    Adj n: {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)}
+                  </span>
+                  <span className="balde-adjustment-summary" title="New distributed order (N+n)">N+n: {quantity(baldeTotal)}</span>
+                </div>
+              </div>
+            )
+            : (
+              <input
+                className="inp ledger-table-input"
+                type="number"
+                min={0}
+                step={product.pricing_mode === 'manual_amount' ? 0.01 : 1}
+                inputMode="decimal"
+                data-col-key={`product:${product.id}`}
+                aria-label={`${labels[product.code] ?? product.name} for ${row.name}`}
+                value={inputValue(getProductVal(row, draft, product))}
+                onChange={(event) => onUpdateProduct(row, product, event.target.value)}
+                disabled={pending}
+              />
+            )}
+        </td>
+      ))}
+      <td className="ledger-table-money">{money(charges)}</td>
+      <td>
+        <input
+          className="inp ledger-table-input"
+          type="number"
+          min={0}
+          step={0.01}
+          inputMode="decimal"
+          data-col-key="opening"
+          aria-label={`Previous balance for ${row.name}`}
+          value={inputValue(previousBalance)}
+          disabled={pending}
+          onChange={(event) => onUpdateOpening(row, event.target.value)}
+        />
+      </td>
+      <td className="ledger-table-money">{money(account.overallBalance)}</td>
+      <td>
+        <div className="ledger-table-payment-cell">
+          <input
+            className="inp ledger-table-input"
+            type="number"
+            min={0}
+            step={0.01}
+            inputMode="decimal"
+            data-col-key="payment"
+            aria-label={`Payment for ${row.name}`}
+            value={inputValue(isHistorical ? appliedPayment : draft?.payment ?? 0)}
+            disabled={pending}
+            onChange={(event) => onUpdatePayment(row, event.target.value)}
+          />
+          {canPayFull && (
+            <button
+              type="button"
+              className="ledger-pay-full-btn"
+              disabled={pending}
+              title={`Fill exact balance due (${money(remainingUnpaid)})`}
+              onClick={() => onPayFull(row, charges)}
+            >Full</button>
+          )}
+        </div>
+      </td>
+      <td className="ledger-table-money">
+        {paymentOverage > 0 && (isHistorical ? appliedPayment > 0 : (draft?.payment ?? 0) > 0)
+          ? (
+            <button
+              type="button"
+              className={`btn${markedChange ? ' marked-change' : ' sec'}`}
+              disabled={pending}
+              onClick={() => onToggleMarkChange(row)}
+            >
+              {markedChange ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}
+            </button>
+          )
+          : account.unclassifiedOverpayment > 0
+            ? <span>{money(account.unclassifiedOverpayment)} unclassified</span>
+            : '—'}
+      </td>
+      <td className={`ledger-table-money${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</td>
+      <td>
+        <div className="ledger-table-row-actions">
+          <button
+            type="button"
+            className="btn ledger-table-save"
+            disabled={(!draft && !isSaved) || pending}
+            aria-busy={isSaving || undefined}
+            onClick={() => onSaveRow(row)}
+          >
+            {isSaving ? 'Saving…' : isSaved ? 'Saved' : 'Save'}
+          </button>
+          {draft && (
+            <button
+              type="button"
+              className="btn sec ledger-table-undo"
+              disabled={pending}
+              title={`Discard unsaved changes for ${row.name}`}
+              onClick={() => onDiscardRow(row)}
+            >Undo</button>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
+});
+
+export default function LedgerGrid({ products: rawProducts, rows, mode = 'current', periodId, periodLabel = 'ledger', showFormula = true }: {
   products: P[];
   rows: LedgerRow[];
-  formula: Formula;
   mode?: 'current' | 'historical';
   periodId?: string;
   periodLabel?: string;
@@ -70,6 +656,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const [d, setD] = useState<Record<string, D>>({});
   const [msg, setMsg] = useState('');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [view, setView] = useState<LedgerView>('cards');
   const [density, setDensity] = useState<LedgerDensity>('comfortable');
   const [sortMode, setSortMode] = useState<LedgerSortMode>('name');
@@ -103,7 +691,12 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
   const allowFormSubmitRef = useRef(false);
   const allowLeaveRef = useRef(false);
   const isHistorical = mode === 'historical';
-  const dirty = Object.keys(d).length > 0;
+  const dirtyCount = Object.keys(d).length;
+  const dirty = dirtyCount > 0;
+
+  const products = useMemo(() => rawProducts.filter((p) => isLedgerProductCode(p.code)), [rawProducts]);
+  const baldeProduct = useMemo(() => products.find((p) => p.code === 'balde'), [products]);
+  const otherProducts = useMemo(() => products.filter((p) => p.code !== 'balde'), [products]);
 
   useEffect(() => {
     const topbar = document.querySelector<HTMLElement>('.topbar');
@@ -154,7 +747,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     }
   }, [preferencesLoaded, view, density, sortMode, customOrder]);
 
-  useEffect(() => { // warn before leaving with unsaved edits
+  useEffect(() => {
     if (!dirty) return;
     const h = (e: BeforeUnloadEvent) => {
       if (allowLeaveRef.current) return;
@@ -222,49 +815,11 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     };
   }, [dirty]);
 
-  const edit = (r: LedgerRow, f: (x: D) => D) => {
-    setMsg('');
-    setSavedAccountId(null);
-    setD((s) => {
-      const current = s[r.accountId] ?? { vals: {}, payment: 0, mark: isHistorical ? r.markedChange ?? false : false };
-      const next = f(current);
-      if (next.vals !== current.vals || next.baldeAdjustment !== current.baldeAdjustment) {
-        next.charge = calculateRowCharges(r, products, next);
-        next.chargeBaseRow = r;
-        next.chargeBaseProducts = products;
-      }
-      return { ...s, [r.accountId]: next };
-    });
-  };
-  const val = (r: LedgerRow, p: P) => d[r.accountId]?.vals[p.id] ?? r.items[p.id]?.value ?? 0;
-  const paymentFor = (r: LedgerRow) => isHistorical
-    ? d[r.accountId]?.paymentTotal ?? r.paid
-    : r.paid + (d[r.accountId]?.payment ?? 0);
-  const markedChangeFor = (r: LedgerRow) => isHistorical
-    ? d[r.accountId]?.mark ?? r.markedChange ?? false
-    : d[r.accountId]?.mark ?? false;
-  const baldeProduct = products.find((p) => p.code === 'balde');
-  const otherProducts = products.filter((p) => p.code !== 'balde');
-  const baldeAdjustmentFor = (r: LedgerRow) => (r.items[baldeProduct?.id ?? '']?.adjustment ?? 0)
-    + (d[r.accountId]?.baldeAdjustment ?? 0);
-  const baldeQuantityFor = (r: LedgerRow) => baldeProduct
-    ? val(r, baldeProduct) + baldeAdjustmentFor(r)
-    : 0;
-  const baldeOrderInputValue = (r: LedgerRow, product: P) =>
-    d[r.accountId]?.baldeOrderInput ?? String(inputValue(val(r, product)));
-  const baldeOrderInputIsInvalid = (r: LedgerRow) => {
-    const raw = d[r.accountId]?.baldeOrderInput;
-    if (raw === undefined || !baldeProduct) return false;
-    const next = parseBaldeOrderInput(raw);
-    if (next === null) return true;
-    const savedAdjustment = r.items[baldeProduct.id]?.adjustment ?? 0;
-    return next + savedAdjustment < 0 || next + baldeAdjustmentFor(r) < 0;
-  };
-  const baldeOrderInputError = 'Balde initial order must use 0.25 increments and cannot make the total negative.';
   const savedRowCharges = useMemo(
     () => new Map(rows.map((row) => [row.accountId, calculateRowCharges(row, products)])),
     [rows, products],
   );
+
   const rowCharges = useMemo(() => new Map(rows.map((row) => {
     const draft = d[row.accountId];
     const hasChargeDraft = draft && (Object.keys(draft.vals).length > 0 || draft.baldeAdjustment !== undefined);
@@ -273,28 +828,33 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       : hasChargeDraft ? calculateRowCharges(row, products, draft) : savedRowCharges.get(row.accountId) ?? 0;
     return [row.accountId, charge];
   })), [rows, products, d, savedRowCharges]);
+
   const ledgerTotals = useMemo(() => {
     const balances = new Map<string, number>();
+    const dueAccounts = new Set<string>();
+    const orderedAccounts = new Set<string>();
     const needsBalanceOrder = sortMode === 'balance_high' || sortMode === 'balance_low';
     const totals = rows.reduce((summary, row) => {
       const draft = d[row.accountId];
-      const openingBalance = draft?.opening ?? row.opening;
-      const payment = paymentFor(row);
+      const openingBalance = getOpeningBalance(row, draft);
+      const payment = getAppliedPayment(row, draft, isHistorical);
       const charges = rowCharges.get(row.accountId) ?? 0;
       const account = computeAccount({
         previousBalance: openingBalance,
         charges,
         payment,
-        markedAsChange: markedChangeFor(row),
+        markedAsChange: getMarkedChange(row, draft, isHistorical),
       });
       if (needsBalanceOrder) balances.set(row.customerId, account.newBalance);
+      if (account.newBalance > 0) dueAccounts.add(row.accountId);
+      if (charges > 0) orderedAccounts.add(row.accountId);
       summary.sales += charges;
       summary.payments += payment;
       summary.previous += openingBalance;
       summary.outstanding += account.newBalance;
       if (baldeProduct) {
-        summary.initialBalde += draft?.vals[baldeProduct.id] ?? row.items[baldeProduct.id]?.value ?? 0;
-        const adjustment = (row.items[baldeProduct.id]?.adjustment ?? 0) + (draft?.baldeAdjustment ?? 0);
+        summary.initialBalde += getProductVal(row, draft, baldeProduct);
+        const adjustment = getBaldeAdjustment(row, draft, baldeProduct);
         summary.baldeAdjustment += adjustment;
         summary.hasBaldeAdjustments ||= adjustment !== 0;
       }
@@ -307,18 +867,38 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       shortage: Math.max(-totals.baldeAdjustment, 0),
       hasAdjustments: totals.hasBaldeAdjustments,
     };
-    return { ...totals, baldeDistribution, balanceByCustomer: needsBalanceOrder ? balances : emptyBalanceMap };
+    return {
+      ...totals,
+      baldeDistribution,
+      dueAccounts,
+      orderedAccounts,
+      balanceByCustomer: needsBalanceOrder ? balances : emptyBalanceMap,
+    };
   }, [rows, rowCharges, d, isHistorical, baldeProduct, sortMode]);
+
   const balanceByCustomer = ledgerTotals.balanceByCustomer;
   const orderedRows = useMemo(
     () => orderLedgerRows(rows, sortMode, customOrder, balanceByCustomer),
     [rows, sortMode, customOrder, balanceByCustomer],
   );
+
   const visibleRows = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase();
-    return orderedRows.filter((row) => row.name.toLocaleLowerCase().includes(normalizedQuery));
-  }, [orderedRows, query]);
-  const visibleClearCustomers = rows.filter((row) => row.name.toLocaleLowerCase().includes(clearCustomerSearch.trim().toLocaleLowerCase()));
+    const normalizedQuery = deferredQuery.trim().toLocaleLowerCase();
+    return orderedRows.filter((row) => {
+      if (normalizedQuery && !row.name.toLocaleLowerCase().includes(normalizedQuery)) return false;
+      if (quickFilter === 'due') return ledgerTotals.dueAccounts.has(row.accountId);
+      if (quickFilter === 'ordered') return ledgerTotals.orderedAccounts.has(row.accountId);
+      if (quickFilter === 'dirty') return Boolean(d[row.accountId]);
+      return true;
+    });
+  }, [orderedRows, deferredQuery, quickFilter, ledgerTotals.dueAccounts, ledgerTotals.orderedAccounts, d]);
+
+  const visibleClearCustomers = useMemo(() => {
+    const search = clearCustomerSearch.trim().toLocaleLowerCase();
+    if (!search) return rows;
+    return rows.filter((row) => row.name.toLocaleLowerCase().includes(search));
+  }, [rows, clearCustomerSearch]);
+
   useEffect(() => {
     if (view !== 'table') return;
     const tableScroll = tableScrollRef.current;
@@ -327,7 +907,10 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     const bottomContent = bottomScrollContentRef.current;
     if (!tableScroll) return;
 
-    const positionStickyHeader = () => {
+    let rafId: number | null = null;
+
+    const positionStickyHeaderNow = () => {
+      rafId = null;
       if (!stickyHeader) return;
       const sourceTable = tableScroll.querySelector('table');
       const sourceHead = sourceTable?.tHead;
@@ -350,6 +933,12 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       stickyHeader.style.height = `${headerHeight}px`;
       stickyHeader.classList.toggle('is-visible', isPastHeader && isTableStillVisible);
     };
+
+    const schedulePositionStickyHeader = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(positionStickyHeaderNow);
+    };
+
     const syncStickyHeader = () => {
       if (!stickyHeader) return;
       const sourceTable = tableScroll.querySelector('table');
@@ -370,14 +959,16 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
         if (sourceCell) (cell as HTMLElement).style.width = `${sourceCell.getBoundingClientRect().width}px`;
       });
       stickyInner.replaceChildren(stickyTable);
-      positionStickyHeader();
+      positionStickyHeaderNow();
     };
+
     const onStickyHeaderClick = (event: MouseEvent) => {
       if ((event.target as HTMLElement).closest('[data-sort-balance]')) {
         setSortMode((current) => current === 'balance_high' ? 'balance_low' : 'balance_high');
         setEditingOrder(false);
       }
     };
+
     const updateScrollWidth = () => {
       const overflowing = tableScroll.scrollWidth > tableScroll.clientWidth;
       setHasHorizontalOverflow(overflowing);
@@ -386,109 +977,401 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       }
       syncStickyHeader();
     };
+
     const syncBottomFromTable = () => {
       if (bottomScroll && bottomScroll.scrollLeft !== tableScroll.scrollLeft) {
         bottomScroll.scrollLeft = tableScroll.scrollLeft;
       }
-      positionStickyHeader();
+      schedulePositionStickyHeader();
     };
+
     const syncTableFromBottom = () => {
       if (bottomScroll && tableScroll.scrollLeft !== bottomScroll.scrollLeft) {
         tableScroll.scrollLeft = bottomScroll.scrollLeft;
       }
-      positionStickyHeader();
+      schedulePositionStickyHeader();
     };
-    const updateStickyPosition = () => positionStickyHeader();
-    syncStickyPositionRef.current = positionStickyHeader;
+
+    syncStickyPositionRef.current = schedulePositionStickyHeader;
     updateScrollWidth();
     tableScroll.addEventListener('scroll', syncBottomFromTable, { passive: true });
     bottomScroll?.addEventListener('scroll', syncTableFromBottom, { passive: true });
     stickyHeader?.addEventListener('click', onStickyHeaderClick);
     window.addEventListener('resize', updateScrollWidth);
-    window.addEventListener('scroll', updateStickyPosition, { passive: true });
+    window.addEventListener('scroll', schedulePositionStickyHeader, { passive: true });
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateScrollWidth);
     resizeObserver?.observe(tableScroll);
     const table = tableScroll.querySelector('table');
     if (table) resizeObserver?.observe(table);
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       tableScroll.removeEventListener('scroll', syncBottomFromTable);
       bottomScroll?.removeEventListener('scroll', syncTableFromBottom);
       stickyHeader?.removeEventListener('click', onStickyHeaderClick);
       window.removeEventListener('resize', updateScrollWidth);
-      window.removeEventListener('scroll', updateStickyPosition);
+      window.removeEventListener('scroll', schedulePositionStickyHeader);
       resizeObserver?.disconnect();
       syncStickyPositionRef.current = null;
     };
   }, [view, products, visibleRows.length, hasHorizontalOverflow, sortMode, isHistorical]);
+
   useEffect(() => {
     syncStickyPositionRef.current?.();
   }, [dirty, topbarOffset, view]);
-  const opening = (r: LedgerRow) => d[r.accountId]?.opening ?? r.opening;
+
   const paymentTotalDraft = (r: LedgerRow, draft: D) => {
     if (draft.paymentTotal !== undefined) return draft.paymentTotal;
     return draft.mark !== (r.markedChange ?? false) ? r.paid : undefined;
   };
-  const moveCustomer = (customerId: string, targetId?: string, after = false) => {
+
+  // Ref mirroring latest state for permanently stable memoized row callbacks
+  const latestRef = useRef({
+    d,
+    products,
+    baldeProduct,
+    isHistorical,
+    periodId,
+    editingOrder,
+    draggingCustomer,
+    orderedRows,
+    visibleRows,
+    customOrder,
+  });
+  latestRef.current = {
+    d,
+    products,
+    baldeProduct,
+    isHistorical,
+    periodId,
+    editingOrder,
+    draggingCustomer,
+    orderedRows,
+    visibleRows,
+    customOrder,
+  };
+
+  const editRow = useCallback((r: LedgerRow, f: (x: D) => D) => {
+    const { products: currentProducts, isHistorical: hist } = latestRef.current;
+    setMsg('');
+    setSavedAccountId(null);
+    setD((s) => {
+      const current = s[r.accountId] ?? { vals: {}, payment: 0, mark: hist ? r.markedChange ?? false : false };
+      const next = f(current);
+      if (next.vals !== current.vals || next.baldeAdjustment !== current.baldeAdjustment) {
+        next.charge = calculateRowCharges(r, currentProducts, next);
+        next.chargeBaseRow = r;
+        next.chargeBaseProducts = currentProducts;
+      }
+      return { ...s, [r.accountId]: next };
+    });
+  }, []);
+
+  const handleUpdateProduct = useCallback((r: LedgerRow, p: P, raw: string) => {
+    const next = raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(next) || next < 0) return;
+    editRow(r, (s) => ({ ...s, vals: { ...s.vals, [p.id]: next } }));
+  }, [editRow]);
+
+  const handleUpdateOpening = useCallback((r: LedgerRow, raw: string) => {
+    const next = raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(next) || next < 0) return;
+    editRow(r, (s) => ({ ...s, opening: next }));
+  }, [editRow]);
+
+  const handleUpdatePayment = useCallback((r: LedgerRow, raw: string) => {
+    const next = raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(next) || next < 0) return;
+    const { isHistorical: hist } = latestRef.current;
+    editRow(r, (s) => hist ? ({ ...s, paymentTotal: next }) : ({ ...s, payment: next }));
+  }, [editRow]);
+
+  const handlePayFull = useCallback((r: LedgerRow, charges: number) => {
+    const { d: drafts, isHistorical: hist } = latestRef.current;
+    const draft = drafts[r.accountId];
+    const openingBalance = getOpeningBalance(r, draft);
+    const overall = Math.round((openingBalance + charges) * 100) / 100;
+    if (hist) {
+      editRow(r, (s) => ({ ...s, paymentTotal: overall, mark: false }));
+    } else {
+      const remaining = Math.max(Math.round((overall - r.paid) * 100) / 100, 0);
+      editRow(r, (s) => ({ ...s, payment: remaining, mark: false }));
+    }
+  }, [editRow]);
+
+  const handleDiscardRow = useCallback((r: LedgerRow) => {
+    setD((current) => {
+      if (!current[r.accountId]) return current;
+      const next = { ...current };
+      delete next[r.accountId];
+      return next;
+    });
+    setMsg(`Discarded unsaved edits for ${r.name}`);
+  }, []);
+
+  const handleToggleMarkChange = useCallback((r: LedgerRow) => {
+    editRow(r, (s) => ({ ...s, mark: !s.mark }));
+  }, [editRow]);
+
+  const handleUpdateBaldeOrder = useCallback((r: LedgerRow, raw: string) => {
+    const { baldeProduct: bp, d: drafts } = latestRef.current;
+    if (!bp) return;
+    const draft = drafts[r.accountId];
+    const next = parseBaldeOrderInput(raw);
+    const canApply = isValidBaldeInitialOrder(next, getBaldeAdjustment(r, draft, bp));
+    editRow(r, (state) => ({
+      ...state,
+      baldeOrderInput: raw,
+      ...(canApply ? { vals: { ...state.vals, [bp.id]: next } } : {}),
+    }));
+  }, [editRow]);
+
+  const handleStepBalde = useCallback((r: LedgerRow, delta: number) => {
+    const { baldeProduct: bp, d: drafts } = latestRef.current;
+    const draft = drafts[r.accountId];
+    if (!bp || isBaldeOrderInvalid(r, draft, bp)) {
+      setMsg(baldeOrderInputError);
+      return;
+    }
+    try {
+      const { draftAdjustment } = stepBaldeAdjustment(
+        {
+          initialOrder: getProductVal(r, draft, bp),
+          savedAdjustment: r.items[bp.id]?.adjustment ?? 0,
+          draftAdjustment: draft?.baldeAdjustment ?? 0,
+        },
+        delta,
+      );
+      editRow(r, (state) => ({ ...state, baldeAdjustment: draftAdjustment }));
+    } catch (error) {
+      setMsg(error instanceof Error ? error.message : 'Could not update the Balde distribution adjustment.');
+    }
+  }, [editRow]);
+
+  const moveCustomer = useCallback((customerId: string, targetId?: string, after = false) => {
     if (!targetId) return;
-    const nextOrder = moveCustomerInOrder(orderedRows.map((row) => row.customerId), customerId, targetId, after);
+    const { orderedRows: currentOrdered, customOrder: currentCustom } = latestRef.current;
+    const nextOrder = moveCustomerInOrder(currentOrdered.map((row) => row.customerId), customerId, targetId, after);
     if (!nextOrder) return;
     const activeIds = new Set(nextOrder);
-    setCustomOrder([...nextOrder, ...customOrder.filter((id) => !activeIds.has(id))]);
-  };
-  const handleDrop = (event: DragEvent<HTMLElement>, targetId: string) => {
-    event.preventDefault();
-    if (!editingOrder) return;
-    const sourceId = event.dataTransfer.getData('text/plain') || draggingCustomer;
-    if (sourceId) moveCustomer(sourceId, targetId);
-    setDraggingCustomer(null);
-  };
-  const handleDragStart = (event: DragEvent<HTMLButtonElement>, customerId: string) => {
-    if (!editingOrder) return;
+    setCustomOrder([...nextOrder, ...currentCustom.filter((id) => !activeIds.has(id))]);
+  }, []);
+
+  const handleMoveStep = useCallback((customerId: string, direction: -1 | 1) => {
+    const { visibleRows: currentVisible } = latestRef.current;
+    const index = currentVisible.findIndex((row) => row.customerId === customerId);
+    if (index < 0) return;
+    const neighbor = currentVisible[index + direction];
+    if (!neighbor) return;
+    moveCustomer(customerId, neighbor.customerId, direction > 0);
+  }, [moveCustomer]);
+
+  const handleDragStartCustomer = useCallback((event: DragEvent<HTMLButtonElement>, customerId: string) => {
+    if (!latestRef.current.editingOrder) return;
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', customerId);
     setDraggingCustomer(customerId);
+  }, []);
+
+  const handleDragEndCustomer = useCallback(() => {
+    setDraggingCustomer(null);
+  }, []);
+
+  const handleDropCustomer = useCallback((event: DragEvent<HTMLElement>, targetId: string) => {
+    event.preventDefault();
+    const { editingOrder: isEditing, draggingCustomer: dragging } = latestRef.current;
+    if (!isEditing) return;
+    const sourceId = event.dataTransfer.getData('text/plain') || dragging;
+    if (sourceId) moveCustomer(sourceId, targetId);
+    setDraggingCustomer(null);
+  }, [moveCustomer]);
+
+  // Excel-like vertical & horizontal keyboard navigation across Table cells
+  const handleTableKeyDown = useCallback((event: ReactKeyboardEvent<HTMLTableElement>) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    const colKey = target.dataset.colKey;
+    if (!colKey) return;
+
+    if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const moveDown = event.key === 'ArrowDown' || (event.key === 'Enter' && !event.shiftKey);
+      const rowEl = target.closest('tr');
+      if (!rowEl) return;
+      const sibling = moveDown ? rowEl.nextElementSibling : rowEl.previousElementSibling;
+      const nextInput = sibling?.querySelector<HTMLInputElement>(
+        `input[data-col-key="${CSS.escape(colKey)}"]:not(:disabled)`,
+      );
+      if (nextInput) {
+        event.preventDefault();
+        nextInput.focus();
+        nextInput.select();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        // Prevent accidental value stepping when already at the top/bottom row
+        event.preventDefault();
+      }
+      return;
+    }
+
+    if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && (event.altKey || target.value === '')) {
+      const rowEl = target.closest('tr');
+      if (!rowEl) return;
+      const rowInputs = [...rowEl.querySelectorAll<HTMLInputElement>('input[data-col-key]:not(:disabled)')];
+      const currentIdx = rowInputs.indexOf(target);
+      if (currentIdx < 0) return;
+      const nextInput = rowInputs[currentIdx + (event.key === 'ArrowRight' ? 1 : -1)];
+      if (nextInput) {
+        event.preventDefault();
+        nextInput.focus();
+        nextInput.select();
+      }
+    }
+  }, []);
+
+  const handleSaveRow = useCallback((r: LedgerRow) => {
+    const { d: drafts, baldeProduct: bp, isHistorical: hist, periodId: pid } = latestRef.current;
+    const x = drafts[r.accountId];
+    if (!x) return;
+    if (isBaldeOrderInvalid(r, x, bp)) {
+      setMsg(baldeOrderInputError);
+      return;
+    }
+    setMsg(`Saving ${r.name}…`);
+    setSavedAccountId(null);
+    setBusyAction({ kind: 'row', accountId: r.accountId });
+    start(async () => {
+      try {
+        const res = hist
+          ? pid
+            ? await saveHistoricalEntries(pid, [{
+              accountId: r.accountId,
+              values: {
+                ...x.vals,
+                ...(x.baldeAdjustment && bp ? { [bp.id]: getProductVal(r, x, bp) } : {}),
+              },
+              ...(x.baldeAdjustment ? { baldeAdjustment: x.baldeAdjustment } : {}),
+              markChange: getMarkedChange(r, x, true),
+              ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
+              ...(paymentTotalDraft(r, x) !== undefined ? { paymentTotal: paymentTotalDraft(r, x) } : {}),
+            }])
+            : { error: 'The historical period is missing. Reload the page before saving.' }
+          : await saveEntries([{
+            accountId: r.accountId,
+            values: {
+              ...x.vals,
+              ...(x.baldeAdjustment && bp ? { [bp.id]: getProductVal(r, x, bp) } : {}),
+            },
+            ...(x.baldeAdjustment ? { baldeAdjustment: x.baldeAdjustment } : {}),
+            payment: x.payment,
+            markChange: x.mark,
+            ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
+          }]);
+        if (res.error) return setMsg(res.error);
+        setMsg(`Saved ${r.name} at ${new Date().toLocaleTimeString()}`);
+        setD((s) => { const n = { ...s }; delete n[r.accountId]; return n; });
+        setSavedAccountId(r.accountId);
+      } catch (error) {
+        setMsg(error instanceof Error ? error.message : 'Could not save ledger entry');
+      } finally {
+        setBusyAction(null);
+      }
+    });
+  }, []);
+
+  const saveAll = (onSaved?: () => void) => {
+    const failSave = (message: string) => {
+      setMsg(message);
+      if (onSaved) setNavigationError(message);
+    };
+    const entries = Object.entries(d);
+    const invalidBaldeRow = rows.find((row) => isBaldeOrderInvalid(row, d[row.accountId], baldeProduct));
+    if (invalidBaldeRow) {
+      failSave(`${invalidBaldeRow.name}: ${baldeOrderInputError}`);
+      return;
+    }
+    const rowByAccount = new Map(rows.map((row) => [row.accountId, row]));
+    const accountIds = new Set(rowByAccount.keys());
+    if (entries.some(([accountId]) => !accountIds.has(accountId))) {
+      failSave('A customer entry is no longer in this period. Reload the ledger before saving.');
+      return;
+    }
+    if (isHistorical && !periodId) {
+      failSave('The historical period is missing. Reload the page before saving.');
+      return;
+    }
+    const historicalPeriodId = periodId;
+    setMsg(`Saving ${entries.length} entries…`);
+    setSavedAccountId(null);
+    setBusyAction({ kind: 'all' });
+    start(async () => {
+      try {
+        const historicalEntries = entries.map(([accountId, draft]) => {
+          const row = rowByAccount.get(accountId)!;
+          return {
+            accountId,
+            values: {
+              ...draft.vals,
+              ...(draft.baldeAdjustment && baldeProduct
+                ? { [baldeProduct.id]: getProductVal(row, draft, baldeProduct) }
+                : {}),
+            },
+            ...(draft.baldeAdjustment ? { baldeAdjustment: draft.baldeAdjustment } : {}),
+            markChange: draft.mark,
+            ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
+            ...(paymentTotalDraft(row, draft) !== undefined
+              ? { paymentTotal: paymentTotalDraft(row, draft) }
+              : {}),
+          };
+        });
+        const currentEntries = entries.map(([accountId, draft]) => {
+          const row = rowByAccount.get(accountId)!;
+          return {
+            accountId,
+            values: {
+              ...draft.vals,
+              ...(draft.baldeAdjustment && baldeProduct
+                ? { [baldeProduct.id]: getProductVal(row, draft, baldeProduct) }
+                : {}),
+            },
+            ...(draft.baldeAdjustment ? { baldeAdjustment: draft.baldeAdjustment } : {}),
+            payment: draft.payment,
+            markChange: draft.mark,
+            ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
+          };
+        });
+        const result = isHistorical && historicalPeriodId
+          ? await saveHistoricalEntries(historicalPeriodId, historicalEntries)
+          : await saveEntries(currentEntries);
+        if (result.error) return failSave(result.error);
+        setD((current) => {
+          const next = { ...current };
+          entries.forEach(([accountId]) => delete next[accountId]);
+          return next;
+        });
+        setMsg(`Saved ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`);
+        onSaved?.();
+      } catch (error) {
+        failSave(error instanceof Error ? error.message : 'Could not save ledger entries');
+      } finally {
+        setBusyAction(null);
+      }
+    });
   };
-  const isSavingRow = (accountId: string) => busyAction?.kind === 'row' && busyAction.accountId === accountId;
-  const rowOrderControls = (row: LedgerRow, index: number) => sortMode === 'custom' && editingOrder ? (
-    <span className="ledger-order-controls">
-      <button type="button" className="ledger-drag-handle" draggable
-        aria-label={`Drag to reorder ${row.name}`} title="Drag to reorder"
-        onDragStart={(event) => handleDragStart(event, row.customerId)}
-        onDragEnd={() => setDraggingCustomer(null)}>
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <circle cx="5" cy="3" r="1" /><circle cx="11" cy="3" r="1" />
-          <circle cx="5" cy="8" r="1" /><circle cx="11" cy="8" r="1" />
-          <circle cx="5" cy="13" r="1" /><circle cx="11" cy="13" r="1" />
-        </svg>
-      </button>
-      <button type="button" className="ledger-order-step" aria-label={`Move ${row.name} up`} disabled={index === 0}
-        onClick={() => moveCustomer(row.customerId, visibleRows[index - 1]?.customerId, false)}>↑</button>
-      <button type="button" className="ledger-order-step" aria-label={`Move ${row.name} down`} disabled={index === visibleRows.length - 1}
-        onClick={() => moveCustomer(row.customerId, visibleRows[index + 1]?.customerId, true)}>↓</button>
-    </span>
-  ) : null;
-  const totalSales = ledgerTotals.sales;
-  const totalPayments = ledgerTotals.payments;
-  const totalPrevious = ledgerTotals.previous;
-  const baldeDistribution = ledgerTotals.baldeDistribution;
-  const totalBalde = baldeDistribution.initialTotal;
-  const totalOutstanding = ledgerTotals.outstanding;
-  const money = (amount: number) => peso(Math.round(amount * 100) / 100);
-  const quantity = (amount: number) => amount.toLocaleString('en-PH', { maximumFractionDigits: 2 });
-  const baldeVarianceNote = baldeDistribution.netAdjustment > 0
-    ? `Surplus +${quantity(baldeDistribution.surplus)}`
-    : baldeDistribution.netAdjustment < 0
-      ? `Shortage ${quantity(baldeDistribution.shortage)}`
-      : baldeDistribution.hasAdjustments
-        ? 'Transfers balance; no net surplus or shortage'
-        : 'No surplus or shortage recorded';
-  const inputValue = (amount: number) => amount || '';
-  const updateValue = (r: LedgerRow, p: P, raw: string) => {
-    const next = raw === '' ? 0 : Number(raw);
-    if (!Number.isFinite(next) || next < 0) return;
-    edit(r, (s) => ({ ...s, vals: { ...s.vals, [p.id]: next } }));
-  };
+
+  // Support Ctrl/Cmd+S to commit unsaved ledger edits directly
+  const saveAllRef = useRef(saveAll);
+  saveAllRef.current = saveAll;
+  useEffect(() => {
+    if (!dirty) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        if (!pending) saveAllRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dirty, pending]);
+
   const openClearDialog = () => {
     setClearPreset('leave_balances');
     setClearFieldChoices({ orders: false, balance: false, payment: false, change: false });
@@ -583,181 +1466,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     setMsg(`Cleared ${fieldNames.join(', ')} for ${targetLabel}. Save the row or all changes to apply.`);
     window.requestAnimationFrame(() => clearFieldsButtonRef.current?.focus());
   };
-  const stepBaldeAdjustment = (r: LedgerRow, delta: number) => {
-    if (!baldeProduct || baldeOrderInputIsInvalid(r)) {
-      setMsg(baldeOrderInputError);
-      return;
-    }
-    try {
-      adjustBalde(baldeQuantityFor(r), delta);
-      const savedQuantity = r.items[baldeProduct.id]?.value ?? 0;
-      const savedAdjustment = r.items[baldeProduct.id]?.adjustment ?? 0;
-      adjustBalde(savedQuantity + savedAdjustment + (d[r.accountId]?.baldeAdjustment ?? 0), delta);
-      edit(r, (state) => ({ ...state, baldeAdjustment: (state.baldeAdjustment ?? 0) + delta }));
-    } catch (error) {
-      setMsg(error instanceof Error ? error.message : 'Could not update the Balde distribution adjustment.');
-    }
-  };
-  const updateBaldeOrder = (r: LedgerRow, raw: string) => {
-    if (!baldeProduct) return;
-    const next = parseBaldeOrderInput(raw);
-    const savedAdjustment = r.items[baldeProduct.id]?.adjustment ?? 0;
-    const canApply = next !== null
-      && next + savedAdjustment >= 0
-      && next + baldeAdjustmentFor(r) >= 0;
-    edit(r, (state) => ({
-      ...state,
-      baldeOrderInput: raw,
-      ...(canApply ? { vals: { ...state.vals, [baldeProduct.id]: next } } : {}),
-    }));
-  };
-  const baldeStepButtons = (r: LedgerRow) => {
-    const distributed = baldeQuantityFor(r);
-    const invalidOrder = baldeOrderInputIsInvalid(r);
-    return (
-      <span className="balde-step-buttons">
-        <button type="button" className="balde-step-decrease"
-          aria-label={`Decrease distributed Balde order for ${r.name}`}
-          title="Reduce the current order by 0.25; the initial order stays unchanged"
-          disabled={pending || invalidOrder || distributed < 0.25}
-          onClick={() => stepBaldeAdjustment(r, -0.25)}>−</button>
-        <button type="button" className="balde-step-increase"
-          aria-label={`Increase distributed Balde order for ${r.name}`}
-          title="Increase the current order by 0.25; the initial order stays unchanged"
-          disabled={pending || invalidOrder}
-          onClick={() => stepBaldeAdjustment(r, 0.25)}>+</button>
-      </span>
-    );
-  };
-
-  const save = (r: LedgerRow) => {
-    const x = d[r.accountId];
-    if (!x) return;
-    if (baldeOrderInputIsInvalid(r)) {
-      setMsg(baldeOrderInputError);
-      return;
-    }
-    setMsg(`Saving ${r.name}…`);
-    setSavedAccountId(null);
-    setBusyAction({ kind: 'row', accountId: r.accountId });
-    start(async () => {
-      try {
-        const res = isHistorical
-          ? periodId
-            ? await saveHistoricalEntries(periodId, [{
-              accountId: r.accountId,
-                values: {
-                  ...x.vals,
-                  ...(x.baldeAdjustment && baldeProduct ? { [baldeProduct.id]: val(r, baldeProduct) } : {}),
-                },
-                ...(x.baldeAdjustment ? { baldeAdjustment: x.baldeAdjustment } : {}),
-              markChange: markedChangeFor(r),
-              ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
-              ...(paymentTotalDraft(r, x) !== undefined ? { paymentTotal: paymentTotalDraft(r, x) } : {}),
-            }])
-            : { error: 'The historical period is missing. Reload the page before saving.' }
-          : await saveEntries([{
-            accountId: r.accountId,
-            values: {
-              ...x.vals,
-              ...(x.baldeAdjustment && baldeProduct ? { [baldeProduct.id]: val(r, baldeProduct) } : {}),
-            },
-            ...(x.baldeAdjustment ? { baldeAdjustment: x.baldeAdjustment } : {}),
-            payment: x.payment,
-            markChange: x.mark,
-            ...(x.opening !== undefined ? { openingBalance: x.opening } : {}),
-          }]);
-        if (res.error) return setMsg(res.error);
-        setMsg(`Saved ${r.name} at ${new Date().toLocaleTimeString()}`);
-        setD((s) => { const n = { ...s }; delete n[r.accountId]; return n; });
-        setSavedAccountId(r.accountId);
-      } catch (error) {
-        setMsg(error instanceof Error ? error.message : 'Could not save ledger entry');
-      } finally {
-        setBusyAction(null);
-      }
-    });
-  };
-
-  const saveAll = (onSaved?: () => void) => {
-    const failSave = (message: string) => {
-      setMsg(message);
-      if (onSaved) setNavigationError(message);
-    };
-    const entries = Object.entries(d);
-    const invalidBaldeRow = rows.find(baldeOrderInputIsInvalid);
-    if (invalidBaldeRow) {
-      failSave(`${invalidBaldeRow.name}: ${baldeOrderInputError}`);
-      return;
-    }
-    const rowByAccount = new Map(rows.map((row) => [row.accountId, row]));
-    const accountIds = new Set(rowByAccount.keys());
-    if (entries.some(([accountId]) => !accountIds.has(accountId))) {
-      failSave('A customer entry is no longer in this period. Reload the ledger before saving.');
-      return;
-    }
-    if (isHistorical && !periodId) {
-      failSave('The historical period is missing. Reload the page before saving.');
-      return;
-    }
-    const historicalPeriodId = periodId;
-    setMsg(`Saving ${entries.length} entries…`);
-    setSavedAccountId(null);
-    setBusyAction({ kind: 'all' });
-    start(async () => {
-      try {
-        const historicalEntries = entries.map(([accountId, draft]) => {
-          const row = rowByAccount.get(accountId)!;
-          return {
-            accountId,
-            values: {
-              ...draft.vals,
-              ...(draft.baldeAdjustment && baldeProduct
-                ? { [baldeProduct.id]: val(row, baldeProduct) }
-                : {}),
-            },
-            ...(draft.baldeAdjustment ? { baldeAdjustment: draft.baldeAdjustment } : {}),
-            markChange: draft.mark,
-            ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
-            ...(paymentTotalDraft(row, draft) !== undefined
-              ? { paymentTotal: paymentTotalDraft(row, draft) }
-              : {}),
-          };
-        });
-        const currentEntries = entries.map(([accountId, draft]) => {
-          const row = rowByAccount.get(accountId)!;
-          return {
-            accountId,
-            values: {
-              ...draft.vals,
-              ...(draft.baldeAdjustment && baldeProduct
-                ? { [baldeProduct.id]: val(row, baldeProduct) }
-                : {}),
-            },
-            ...(draft.baldeAdjustment ? { baldeAdjustment: draft.baldeAdjustment } : {}),
-            payment: draft.payment,
-            markChange: draft.mark,
-            ...(draft.opening !== undefined ? { openingBalance: draft.opening } : {}),
-          };
-        });
-        const result = isHistorical && historicalPeriodId
-          ? await saveHistoricalEntries(historicalPeriodId, historicalEntries)
-          : await saveEntries(currentEntries);
-        if (result.error) return failSave(result.error);
-        setD((current) => {
-          const next = { ...current };
-          entries.forEach(([accountId]) => delete next[accountId]);
-          return next;
-        });
-        setMsg(`Saved ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`);
-        onSaved?.();
-      } catch (error) {
-        failSave(error instanceof Error ? error.message : 'Could not save ledger entries');
-      } finally {
-        setBusyAction(null);
-      }
-    });
-  };
 
   const resumePendingNavigation = () => {
     const form = pendingFormRef.current;
@@ -807,16 +1515,17 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       'New balance (PHP)',
     ];
     const exportRows = rows.map((row) => {
+      const draft = d[row.accountId];
       const charges = rowCharges.get(row.accountId) ?? 0;
-      const previousBalance = opening(row);
-      const paid = paymentFor(row);
-      const markedChange = markedChangeFor(row);
+      const previousBalance = getOpeningBalance(row, draft);
+      const paid = getAppliedPayment(row, draft, isHistorical);
+      const markedChange = getMarkedChange(row, draft, isHistorical);
       const account = computeAccount({ previousBalance, charges, payment: paid, markedAsChange: markedChange });
-      const paymentEntry = isHistorical ? paid : d[row.accountId]?.payment ?? 0;
+      const paymentEntry = isHistorical ? paid : draft?.payment ?? 0;
       return [
         row.name,
-        ...products.map((product) => val(row, product)),
-        ...(baldeId ? [baldeAdjustmentFor(row)] : []),
+        ...products.map((product) => getProductVal(row, draft, product)),
+        ...(baldeId ? [getBaldeAdjustment(row, draft, baldeProduct)] : []),
         previousBalance,
         charges,
         account.overallBalance,
@@ -839,13 +1548,36 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
     window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
   };
 
+  const totalSales = ledgerTotals.sales;
+  const totalPayments = ledgerTotals.payments;
+  const totalPrevious = ledgerTotals.previous;
+  const baldeDistribution = ledgerTotals.baldeDistribution;
+  const totalBalde = baldeDistribution.initialTotal;
+  const totalOutstanding = ledgerTotals.outstanding;
+  const baldeVarianceNote = baldeDistribution.netAdjustment > 0
+    ? `Surplus +${quantity(baldeDistribution.surplus)}`
+    : baldeDistribution.netAdjustment < 0
+      ? `Shortage ${quantity(baldeDistribution.shortage)}`
+      : baldeDistribution.hasAdjustments
+        ? 'Transfers balance; no net surplus or shortage'
+        : 'No surplus or shortage recorded';
+  const showOrderControls = sortMode === 'custom' && editingOrder;
+
   return (
     <div className={`ledger-page ledger-reference${density === 'compact' ? ' is-compact' : ''}`}>
       {dirty && <div className="ledger-unsaved-bar" style={{ top: `${topbarOffset}px` }} role="region" aria-label="Unsaved ledger changes">
-        <span aria-live="polite">Unsaved changes · {Object.keys(d).length} {Object.keys(d).length === 1 ? 'customer' : 'customers'}</span>
-        <button type="button" className="btn" disabled={pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={() => saveAll()}>
-          {busyAction?.kind === 'all' ? 'Saving…' : 'Save changes'}
-        </button>
+        <span aria-live="polite">Unsaved changes · {dirtyCount} {dirtyCount === 1 ? 'customer' : 'customers'} <small className="ledger-shortcut-hint">(Ctrl+S)</small></span>
+        <div className="ledger-unsaved-bar-actions">
+          <button type="button" className="btn sec" disabled={pending} onClick={() => {
+            if (window.confirm(`Discard all unsaved edits for ${dirtyCount} ${dirtyCount === 1 ? 'customer' : 'customers'}?`)) {
+              setD({});
+              setMsg('Discarded all unsaved edits');
+            }
+          }}>Discard all</button>
+          <button type="button" className="btn" disabled={pending} aria-busy={busyAction?.kind === 'all' || undefined} onClick={() => saveAll()}>
+            {busyAction?.kind === 'all' ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
       </div>}
       <section className="ledger-stats" aria-label="Period summary">
         <div><span>Entries</span><strong>{rows.length}</strong></div>
@@ -861,6 +1593,22 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
             <span className="sr-only">Filter customers by name</span>
             <input className="inp" type="search" placeholder="Filter by customer name…" value={query} onChange={(e) => setQuery(e.target.value)} />
           </label>
+          <div className="ledger-view-toggle ledger-quick-filters" role="group" aria-label="Quick customer filters">
+            <button type="button" className={`btn sec${quickFilter === 'all' ? ' is-selected' : ''}`} aria-pressed={quickFilter === 'all'} onClick={() => setQuickFilter('all')}>
+              All ({rows.length})
+            </button>
+            <button type="button" className={`btn sec${quickFilter === 'due' ? ' is-selected' : ''}`} aria-pressed={quickFilter === 'due'} onClick={() => setQuickFilter('due')}>
+              Balance due ({ledgerTotals.dueAccounts.size})
+            </button>
+            <button type="button" className={`btn sec${quickFilter === 'ordered' ? ' is-selected' : ''}`} aria-pressed={quickFilter === 'ordered'} onClick={() => setQuickFilter('ordered')}>
+              Ordered ({ledgerTotals.orderedAccounts.size})
+            </button>
+            {dirtyCount > 0 && (
+              <button type="button" className={`btn sec${quickFilter === 'dirty' ? ' is-selected' : ''}`} aria-pressed={quickFilter === 'dirty'} onClick={() => setQuickFilter('dirty')}>
+                Unsaved ({dirtyCount})
+              </button>
+            )}
+          </div>
           <label className="ledger-sort-control">
             <span>Order</span>
             <select className="inp" value={sortMode} onChange={(event) => {
@@ -914,99 +1662,49 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           </button>
         </div>
       </div>
-      {visibleRows.length === 0 ? <p className="empty-state">No customers match this search.</p> : view === 'cards' ? (
+      {visibleRows.length === 0 ? (
+        <div className="card empty-state">
+          <p style={{ margin: '0 0 10px' }}>No customers match the active search or filter.</p>
+          {(query || quickFilter !== 'all') && (
+            <button type="button" className="btn sec" onClick={() => { setQuery(''); setQuickFilter('all'); }}>
+              Reset filters
+            </button>
+          )}
+        </div>
+      ) : view === 'cards' ? (
         <div className="ledger-customer-list">
-          {visibleRows.map((r, index) => {
-            const x = d[r.accountId];
-            const c = rowCharges.get(r.accountId) ?? 0;
-            const previousBalance = opening(r);
-            const a = computeAccount({ previousBalance, charges: c, payment: paymentFor(r), markedAsChange: markedChangeFor(r) });
-            const paymentOverage = isHistorical
-              ? a.potentialOverpayment
-              : Math.max(a.potentialOverpayment - Math.max(r.paid - a.overallBalance, 0), 0);
-            const baldeTotal = baldeQuantityFor(r);
-            const baldeAdjustment = baldeAdjustmentFor(r);
-            const baldeUnitPrice = baldeProduct
-              ? r.items[baldeProduct.id]?.price ?? baldeProduct.current_price
-              : null;
-            return (
-              <article
-                className={`ledger-customer-card${draggingCustomer === r.customerId ? ' is-dragging' : ''}`}
-                key={r.accountId}
-                onDragOver={editingOrder ? (event) => event.preventDefault() : undefined}
-                onDrop={editingOrder ? (event) => handleDrop(event, r.customerId) : undefined}
-              >
-                <header className="ledger-customer-heading">
-                  <div className="ledger-customer-title">
-                    {rowOrderControls(r, index)}<h2>{r.name}</h2>
-                  </div>
-                  <label className="ledger-opening-field">
-                    <span>Previous balance</span>
-                    <span className="ledger-money-input">
-                      <span>₱</span>
-                      <input className="inp" type="number" min={0} step={0.01} inputMode="decimal"
-                        aria-label={`Previous balance for ${r.name}`} value={inputValue(previousBalance)} disabled={pending}
-                        onChange={(e) => {
-                          const next = e.target.value === '' ? 0 : Number(e.target.value);
-                          if (!Number.isFinite(next) || next < 0) return;
-                          edit(r, (s) => ({ ...s, opening: next }));
-                        }} />
-                    </span>
-                  </label>
-                </header>
-                <div className="ledger-product-grid">
-                  {baldeProduct && <div className="ledger-product-field">
-                    <span>Balde <small>{money(baldeUnitPrice ?? 0)} / unit</small></span>
-                    <span className="balde-input-wrap">
-                      <span className="balde-order-caption">Initial order (N)</span>
-                      <input className="inp balde-initial-input" type="text" inputMode="decimal"
-                        aria-label={`Initial Balde order for ${r.name}`} value={baldeOrderInputValue(r, baldeProduct)}
-                        aria-invalid={baldeOrderInputIsInvalid(r) || undefined} disabled={pending}
-                        onChange={(e) => updateBaldeOrder(r, e.target.value)} />
-                      {baldeStepButtons(r)}
-                      <div className="balde-adjustment-line">
-                        <span className="balde-adjustment-summary">
-                          Adj n: {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)}
-                        </span>
-                        <span className="balde-adjustment-summary">New order (N+n): {quantity(baldeTotal)}</span>
-                      </div>
-                    </span>
-                  </div>}
-                  {otherProducts.map((p) => (
-                    <label className="ledger-product-field" key={p.id}>
-                      <span>{labels[p.code] ?? p.name}{p.code === 'sago' && <small>peso amount</small>}</span>
-                      <input className="inp" type="number" min={0} inputMode="decimal"
-                        step={p.pricing_mode === 'manual_amount' ? 0.01 : 1}
-                        aria-label={p.code === 'sago' ? `Sago amount in pesos for ${r.name}` : `${p.name} for ${r.name}`}
-                        value={inputValue(val(r, p))} placeholder="0" disabled={pending}
-                        onChange={(e) => updateValue(r, p, e.target.value)} />
-                    </label>
-                  ))}
-                </div>
-                <footer className="ledger-customer-summary">
-                  <div><span>Current sales</span><strong className="current-total">{money(c)}</strong></div>
-                  <div><span>Overall balance</span><strong>{money(a.overallBalance)}</strong></div>
-                  <label className="ledger-payment-field"><span>{isHistorical ? 'Day payment total' : 'Payment'}</span>
-                    <input className="inp" type="number" min={0} step={0.01} inputMode="decimal" placeholder="0"
-                      aria-label={`Payment for ${r.name}`}
-                      value={inputValue(isHistorical ? paymentFor(r) : x?.payment ?? 0)} disabled={pending}
-                      onChange={(e) => {
-                        const next = e.target.value === '' ? 0 : Number(e.target.value);
-                        if (!Number.isFinite(next) || next < 0) return;
-                        edit(r, (s) => isHistorical ? ({ ...s, paymentTotal: next }) : ({ ...s, payment: next }));
-                      }} />
-                  </label>
-                  <div className="ledger-change-field"><span>Change</span>{paymentOverage > 0 && (isHistorical ? paymentFor(r) > 0 : (x?.payment ?? 0) > 0)
-                    ? <button type="button" className={`btn${markedChangeFor(r) ? ' marked-change' : ' sec'}`} disabled={pending} onClick={() => edit(r, (s) => ({ ...s, mark: !s.mark }))}>
-                        {markedChangeFor(r) ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}</button>
-                    : a.unclassifiedOverpayment > 0 ? <strong>{money(a.unclassifiedOverpayment)} unclassified</strong> : <strong>—</strong>}</div>
-                  <div><span>New balance</span><strong className={`new-balance${a.newBalance > 0 ? ' balance-owed' : ''}`}>{money(a.newBalance)}</strong></div>
-                  <button type="button" className="btn ledger-row-save" disabled={(!x && savedAccountId !== r.accountId) || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
-                    {isSavingRow(r.accountId) ? 'Saving…' : savedAccountId === r.accountId ? 'Saved' : 'Save'}
-                  </button>
-                </footer>
-              </article>);
-          })}
+          {visibleRows.map((r, index) => (
+            <LedgerCustomerCard
+              key={r.accountId}
+              row={r}
+              draft={d[r.accountId]}
+              charges={rowCharges.get(r.accountId) ?? 0}
+              baldeProduct={baldeProduct}
+              otherProducts={otherProducts}
+              isHistorical={isHistorical}
+              pending={pending}
+              isSaving={busyAction?.kind === 'row' && busyAction.accountId === r.accountId}
+              isSaved={savedAccountId === r.accountId}
+              isDragging={draggingCustomer === r.customerId}
+              editingOrder={editingOrder}
+              showOrderControls={showOrderControls}
+              canMoveUp={showOrderControls && index > 0}
+              canMoveDown={showOrderControls && index < visibleRows.length - 1}
+              onUpdateProduct={handleUpdateProduct}
+              onUpdateOpening={handleUpdateOpening}
+              onUpdatePayment={handleUpdatePayment}
+              onPayFull={handlePayFull}
+              onToggleMarkChange={handleToggleMarkChange}
+              onUpdateBaldeOrder={handleUpdateBaldeOrder}
+              onStepBalde={handleStepBalde}
+              onSaveRow={handleSaveRow}
+              onDiscardRow={handleDiscardRow}
+              onDragStartCustomer={handleDragStartCustomer}
+              onDragEndCustomer={handleDragEndCustomer}
+              onDropCustomer={handleDropCustomer}
+              onMoveStep={handleMoveStep}
+            />
+          ))}
         </div>
       ) : (
         <>
@@ -1014,7 +1712,7 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           <div className="ledger-sticky-header-inner" />
         </div>
         <div ref={tableScrollRef} className="ledger-table-scroll">
-          <table className="ledger-grid-table">
+          <table className="ledger-grid-table" onKeyDown={handleTableKeyDown}>
             <thead><tr>
               <th><span className="ledger-column-label customer-column-label">Customer</span></th>
               {products.map((product) => <th key={product.id}><span className="ledger-column-label">{labels[product.code] ?? product.name}</span></th>)}
@@ -1039,102 +1737,38 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
               </th>
               <th><span className="sr-only">Actions</span></th>
             </tr></thead>
-            <tbody>{visibleRows.map((r, index) => {
-              const x = d[r.accountId];
-              const charges = rowCharges.get(r.accountId) ?? 0;
-              const account = computeAccount({
-                previousBalance: opening(r),
-                charges,
-                payment: paymentFor(r),
-                markedAsChange: markedChangeFor(r),
-              });
-              const baldeAdjustment = baldeAdjustmentFor(r);
-              const baldeTotal = baldeQuantityFor(r);
-              const paymentOverage = isHistorical
-                ? account.potentialOverpayment
-                : Math.max(account.potentialOverpayment - Math.max(r.paid - account.overallBalance, 0), 0);
-              return (
-                <tr
-                  key={r.accountId}
-                  className={draggingCustomer === r.customerId ? 'is-dragging' : ''}
-                  onDragOver={editingOrder ? (event) => event.preventDefault() : undefined}
-                  onDrop={editingOrder ? (event) => handleDrop(event, r.customerId) : undefined}
-                >
-                  <th scope="row"><div className="ledger-table-customer">
-                    {rowOrderControls(r, index)}<span className="ledger-customer-name">{r.name}</span>
-                  </div></th>
-                  {products.map((product) => (
-                    <td key={product.id}>
-                      {product.code === 'balde'
-                        ? <div className="ledger-balde-table-control">
-                            <span className="balde-order-caption" title="Initial Balde order (N)">Initial N</span>
-                            <input
-                              className="inp ledger-table-input balde-initial-input"
-                              type="text"
-                              inputMode="decimal"
-                              aria-label={`Initial Balde order for ${r.name}`}
-                              value={baldeOrderInputValue(r, product)}
-                              aria-invalid={baldeOrderInputIsInvalid(r) || undefined}
-                              onChange={(event) => updateBaldeOrder(r, event.target.value)}
-                              disabled={pending}
-                            />
-                            {baldeStepButtons(r)}
-                            <div className="balde-adjustment-line">
-                              <span className="balde-adjustment-summary">
-                                Adj n: {baldeAdjustment > 0 ? '+' : ''}{quantity(baldeAdjustment)}
-                              </span>
-                              <span className="balde-adjustment-summary" title="New distributed order (N+n)">N+n: {quantity(baldeTotal)}</span>
-                            </div>
-                          </div>
-                        : <input
-                            className="inp ledger-table-input"
-                            type="number"
-                            min={0}
-                            step={product.pricing_mode === 'manual_amount' ? 0.01 : 1}
-                            inputMode="decimal"
-                            aria-label={`${labels[product.code] ?? product.name} for ${r.name}`}
-                            value={inputValue(val(r, product))}
-                            onChange={(event) => updateValue(r, product, event.target.value)}
-                            disabled={pending}
-                          />}
-                    </td>
-                  ))}
-                  <td className="ledger-table-money">{money(charges)}</td>
-                  <td>
-                    <input className="inp ledger-table-input" type="number" min={0} step={0.01} inputMode="decimal"
-                      aria-label={`Previous balance for ${r.name}`} value={inputValue(opening(r))} disabled={pending}
-                      onChange={(event) => {
-                        const next = event.target.value === '' ? 0 : Number(event.target.value);
-                        if (!Number.isFinite(next) || next < 0) return;
-                        edit(r, (state) => ({ ...state, opening: next }));
-                      }} />
-                  </td>
-                  <td className="ledger-table-money">{money(account.overallBalance)}</td>
-                  <td>
-                    <input className="inp ledger-table-input" type="number" min={0} step={0.01} inputMode="decimal"
-                      aria-label={`Payment for ${r.name}`}
-                      value={inputValue(isHistorical ? paymentFor(r) : x?.payment ?? 0)} disabled={pending}
-                      onChange={(event) => {
-                        const next = event.target.value === '' ? 0 : Number(event.target.value);
-                        if (!Number.isFinite(next) || next < 0) return;
-                        edit(r, (state) => isHistorical ? ({ ...state, paymentTotal: next }) : ({ ...state, payment: next }));
-                      }} />
-                  </td>
-                  <td className="ledger-table-money">
-                    {paymentOverage > 0 && (isHistorical ? paymentFor(r) > 0 : (x?.payment ?? 0) > 0)
-                      ? <button type="button" className={`btn${markedChangeFor(r) ? ' marked-change' : ' sec'}`} disabled={pending}
-                          onClick={() => edit(r, (state) => ({ ...state, mark: !state.mark }))}>
-                          {markedChangeFor(r) ? `✓ ${money(paymentOverage)}` : `Mark ${money(paymentOverage)}`}
-                        </button>
-                      : account.unclassifiedOverpayment > 0 ? <span>{money(account.unclassifiedOverpayment)} unclassified</span> : '—'}
-                  </td>
-                  <td className={`ledger-table-money${account.newBalance > 0 ? ' balance-owed' : ''}`}>{money(account.newBalance)}</td>
-                  <td><button type="button" className="btn ledger-table-save" disabled={(!x && savedAccountId !== r.accountId) || pending} aria-busy={isSavingRow(r.accountId) || undefined} onClick={() => save(r)}>
-                    {isSavingRow(r.accountId) ? 'Saving…' : savedAccountId === r.accountId ? 'Saved' : 'Save'}
-                  </button></td>
-                </tr>
-              );
-            })}</tbody>
+            <tbody>{visibleRows.map((r, index) => (
+              <LedgerCustomerTableRow
+                key={r.accountId}
+                row={r}
+                draft={d[r.accountId]}
+                charges={rowCharges.get(r.accountId) ?? 0}
+                products={products}
+                baldeProduct={baldeProduct}
+                isHistorical={isHistorical}
+                pending={pending}
+                isSaving={busyAction?.kind === 'row' && busyAction.accountId === r.accountId}
+                isSaved={savedAccountId === r.accountId}
+                isDragging={draggingCustomer === r.customerId}
+                editingOrder={editingOrder}
+                showOrderControls={showOrderControls}
+                canMoveUp={showOrderControls && index > 0}
+                canMoveDown={showOrderControls && index < visibleRows.length - 1}
+                onUpdateProduct={handleUpdateProduct}
+                onUpdateOpening={handleUpdateOpening}
+                onUpdatePayment={handleUpdatePayment}
+                onPayFull={handlePayFull}
+                onToggleMarkChange={handleToggleMarkChange}
+                onUpdateBaldeOrder={handleUpdateBaldeOrder}
+                onStepBalde={handleStepBalde}
+                onSaveRow={handleSaveRow}
+                onDiscardRow={handleDiscardRow}
+                onDragStartCustomer={handleDragStartCustomer}
+                onDragEndCustomer={handleDragEndCustomer}
+                onDropCustomer={handleDropCustomer}
+                onMoveStep={handleMoveStep}
+              />
+            ))}</tbody>
           </table>
         </div>
         {hasHorizontalOverflow && <div className="ledger-scrollbar-bottom-space" aria-hidden="true" />}
@@ -1152,11 +1786,6 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
       {showFormula && <section className="soya-formula-card">
         <div className="soya-formula">
           <span>Total Balde (initial orders, N): <strong>{quantity(totalBalde)}</strong></span>
-          <span className="formula-separator">|</span>
-          <span>
-            Soya Beans: (<strong>{quantity(totalBalde)}</strong> × {quantity(formula.multiplier)}) + {quantity(formula.adder)} =
-            {' '}<strong className="formula-result">{quantity(formula.multiplier * totalBalde + formula.adder)}</strong>
-          </span>
         </div>
         <p className="soya-formula-note">
           Net distribution variance: {baldeVarianceNote}
@@ -1272,8 +1901,8 @@ export default function LedgerGrid({ products, rows, formula, mode = 'current', 
           </header>
           <p id="ledger-navigation-copy" className="ledger-navigation-copy">
             {pendingFormRef.current
-              ? `You have unsaved changes for ${Object.keys(d).length} ${Object.keys(d).length === 1 ? 'customer' : 'customers'}. Choose whether to save them before signing out.`
-              : `You have unsaved changes for ${Object.keys(d).length} ${Object.keys(d).length === 1 ? 'customer' : 'customers'}. Save them before continuing to another page, or continue without saving.`}
+              ? `You have unsaved changes for ${dirtyCount} ${dirtyCount === 1 ? 'customer' : 'customers'}. Choose whether to save them before signing out.`
+              : `You have unsaved changes for ${dirtyCount} ${dirtyCount === 1 ? 'customer' : 'customers'}. Save them before continuing to another page, or continue without saving.`}
           </p>
           {navigationError && <p className="form-message" role="alert">Could not save changes: {navigationError}</p>}
           <footer className="ledger-clear-dialog-actions ledger-navigation-dialog-actions">

@@ -23,6 +23,9 @@ aggregates used by the dashboard and inventory views; apply it after `0011` befo
 adjustment; apply it after `0012` before deploying the updated ledger.
 `0014_product_settings_rpc.sql` is a standalone repair for a missing or stale price and threshold save RPC. It recreates the function and refreshes the PostgREST schema cache; it can be run after the base schema migration when Settings reports that `save_product_settings` is missing.
 `0015_reprice_open_period.sql` updates saved line prices in the open period when product prices change, records the recalculation in the audit log, and preserves all closed-period snapshots.
+`0016_inventory_reporting.sql` adds closed-period usage reporting for tracked stock items.
+`0017_business_expenses.sql` adds business expense tracking and includes expenses in full backups.
+`0018_historical_balde_reduction_fix.sql` allows reducing historical Balde orders in the same save that raises a customer's base initial order.
 
 Full backup version 2 includes profile/role metadata but no Auth credentials. Restore is Owner-only and requires the
 backup's profile IDs to exist in the same Supabase Auth project.

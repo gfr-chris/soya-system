@@ -6,13 +6,8 @@ import Link from 'next/link';
 export default async function Ledger() {
   const { sb, profile } = await requireUser();
   const admin = profile.role !== 'staff';
-  const [{ period, products, rows }, { data: formulaSetting, error }] = await Promise.all([
-    loadLedger(sb),
-    sb.from('app_settings').select('value_json').eq('key', 'soya_bean_formula').maybeSingle(),
-  ]);
-  if (error) throw new Error(error.message);
+  const { period, products, rows } = await loadLedger(sb);
   if (!period) return <p>No open period. An admin must start one.</p>;
-  const formula = formulaSetting?.value_json ?? { multiplier: 1, adder: 0 };
   return (
     <div className="page-stack">
       <div className="page-heading ledger-heading">
@@ -26,7 +21,6 @@ export default async function Ledger() {
         products={products}
         rows={rows}
         periodLabel={period.label}
-        formula={{ multiplier: Number(formula.multiplier), adder: Number(formula.adder) }}
       />
     </div>
   );
